@@ -205,6 +205,19 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
   // added once an unrelated bug (now fixed — see quarterly.py's own
   // header) put 678k+ leads in a single org and made the missing index
   // actually matter.
+  //
+  // Paginates leadsource_leads FIRST, in its own CTE, and joins the view
+  // only for the <=page_size rows that survive — not the other way
+  // around. Confirmed live at 679,574 real leads in one org: querying
+  // the view directly (filter+order+limit applied AFTER the join to
+  // leadsource_raw_records) made Postgres's planner sort the entire
+  // joined result before taking the first page, ignoring the new index
+  // completely — 15+ seconds for page 1. This CTE shape lets the planner
+  // use the index to get the right 50 lead ids first (confirmed via
+  // EXPLAIN ANALYZE: ~11ms for page 1, ~35ms for page 500), then do 50
+  // cheap primary-key lookups into leadsource_raw_records for the join.
+  // The count is against leadsource_leads alone, with no join at all —
+  // both filter columns (enrichment_status, source) already live there.
   app.get('/leadsource/leads', async (req) => {
     req.requireRole('viewer');
     await requireLeadSourceEnabled(req);
@@ -213,20 +226,26 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
     return req.db(async (q) => {
       const [rows, countRow] = await Promise.all([
         q.rows<{ business_name: string | null; [k: string]: unknown }>(
-          `SELECT id, source, source_id, enrichment_status, business_name, business_type,
-                  principal_address, principal_city, principal_state, principal_zip,
-                  file_date, registered_agent_name, registered_agent_type, phone, email,
-                  first_seen_at, last_seen_at
-             FROM leadsource_lead_detail
-            WHERE ($1::text IS NULL OR enrichment_status = $1)
-              AND ($2::text IS NULL OR source = $2)
-            ORDER BY first_seen_at DESC
-            LIMIT $3 OFFSET $4`,
+          `WITH page AS (
+             SELECT id, first_seen_at FROM leadsource_leads
+              WHERE org_id = app.current_org()
+                AND ($1::text IS NULL OR enrichment_status = $1)
+                AND ($2::text IS NULL OR source = $2)
+              ORDER BY first_seen_at DESC
+              LIMIT $3 OFFSET $4
+           )
+           SELECT d.id, d.source, d.source_id, d.enrichment_status, d.business_name, d.business_type,
+                  d.principal_address, d.principal_city, d.principal_state, d.principal_zip,
+                  d.file_date, d.registered_agent_name, d.registered_agent_type, d.phone, d.email,
+                  d.first_seen_at, d.last_seen_at
+             FROM leadsource_lead_detail d JOIN page ON page.id = d.id
+            ORDER BY page.first_seen_at DESC`,
           [enrichment_status ?? null, source ?? null, page_size, (page - 1) * page_size],
         ),
         q.one<{ total: number }>(
-          `SELECT count(*)::int AS total FROM leadsource_lead_detail
-            WHERE ($1::text IS NULL OR enrichment_status = $1)
+          `SELECT count(*)::int AS total FROM leadsource_leads
+            WHERE org_id = app.current_org()
+              AND ($1::text IS NULL OR enrichment_status = $1)
               AND ($2::text IS NULL OR source = $2)`,
           [enrichment_status ?? null, source ?? null],
         ),
