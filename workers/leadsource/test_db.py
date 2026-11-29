@@ -9,13 +9,20 @@ the caller actually owns, and a job that keeps going stale anyway is
 capped at max_attempts and marked dead rather than reclaimed forever.
 Uses disposable job_queue rows directly (kind is plain text, no FK — see
 001_platform_core.sql), torn down in `finally`.
+
+Also covers a second, related bug found alongside it: worker.py's
+leadsource.ingest handler never actually read payload.target_date — a
+catch-up job enqueued for a specific past date silently ran against
+"today's most recent workday" instead.
 """
 from __future__ import annotations
 
 import sys
 import time
+from datetime import date
 
 import db
+import worker
 
 passed = 0
 failed = 0
@@ -106,6 +113,15 @@ def main() -> int:
         check("HeartbeatThread advances heartbeat_at while the job is running", after > before, f"before={before} after={after}")
         db.reap_stalled(conn, [OWNED_KIND], stale_minutes=30)
         check("a job HeartbeatThread just kept fresh is not reclaimed immediately after", job_state(conn, j5)["state"] == "running")
+
+        # 6. parse_target_date — the real bug: a catch-up job's own
+        # intended date must actually be honored, not silently ignored.
+        check("a payload with target_date parses to that exact date",
+              worker.parse_target_date({"target_date": "2026-11-23"}) == date(2026, 11, 23))
+        check("a payload with no target_date at all parses to None (today's most-recent-workday default applies)",
+              worker.parse_target_date({"trigger": "cron"}) is None)
+        check("a None payload (job.payload can genuinely be NULL in the DB) parses to None, not a crash",
+              worker.parse_target_date(None) is None)
     finally:
         with db.staff_tx(conn) as cur:
             cur.execute("DELETE FROM job_queue WHERE id = ANY(%s)", (job_ids,))

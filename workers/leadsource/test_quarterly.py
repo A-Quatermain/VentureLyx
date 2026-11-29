@@ -13,7 +13,6 @@ across enabled orgs (including that a disabled org contributes nothing).
 from __future__ import annotations
 
 import io
-import json
 import sys
 import uuid
 
@@ -98,7 +97,6 @@ def main() -> int:
 
     # 4. get_backfill_filters — real DB, disposable orgs.
     conn = db.connect()
-    raw_conn = db.connect_raw()  # leadsource_raw_records needs the restricted worker role, even for a test fixture
     enabled_id = str(uuid.uuid4())
     disabled_id = str(uuid.uuid4())
     try:
@@ -130,36 +128,7 @@ def main() -> int:
         check("get_backfill_filters excludes a disabled org's county", "ORANGE" not in filters["counties"])
         check("get_backfill_filters excludes a disabled org's filing type", "DOMLP" not in filters["filing_types"])
 
-        # 5. fan_out_backfill_for_org — a raw record matching this org's own
-        # settings becomes a real lead for it. Calls the per-org helper
-        # directly with a synthetic org dict, never fan_out_backfill_matches()
-        # itself — that one loops over EVERY real LeadSource-enabled org in
-        # this database via get_enabled_orgs(), which in production means a
-        # ~680k-row scan and fan-out per org; a test must never trigger that
-        # as a side effect (this is why that split exists — see quarterly.py).
-        rec = parser.parse_cor_record(make_record_line("Q9000000001", "FANOUT TEST LLC", status="A", filing_type="FORP", zip_code="33131").decode())
-        with raw_conn.transaction():
-            raw_conn.cursor().execute(
-                """INSERT INTO leadsource_raw_records (source, source_id, raw) VALUES ('fl_sunbiz_cor', %s, %s)
-                   ON CONFLICT (source, source_id) DO UPDATE SET raw = EXCLUDED.raw""",
-                (rec["corp_number"], json.dumps(rec)),
-            )
-        synthetic_org = {"id": enabled_id, "name": "Enabled Org", "filing_types": ["FORP"], "counties": ["MIAMI-DADE"]}
-        result = quarterly.fan_out_backfill_for_org(conn, synthetic_org)
-        # Other leftover fixture rows from earlier test runs this session
-        # also sit permanently in leadsource_raw_records (no role can
-        # DELETE from it — see the header above) and may coincidentally
-        # share FORP/Miami-Dade, so this checks specifically for OUR
-        # fixture's own lead rather than an exact total count.
-        with db.tenant_tx(conn, enabled_id) as cur:
-            cur.execute("SELECT id FROM leadsource_leads WHERE org_id = app.current_org() AND source_id = 'Q9000000001'")
-            fixture_lead_exists = cur.fetchone() is not None
-        check("fan_out_backfill_for_org creates a lead for our fixture record specifically", fixture_lead_exists, str(result))
-        no_match_org = {"id": disabled_id, "name": "Disabled Org", "filing_types": ["DOMLP"], "counties": ["ORANGE"]}
-        no_match_result = quarterly.fan_out_backfill_for_org(conn, no_match_org)
-        check("fan_out_backfill_for_org finds nothing for an org whose own filters don't match", no_match_result["matched"] == 0)
-
-        # 6. touch_heartbeat actually advances heartbeat_at — the whole
+        # 5. touch_heartbeat actually advances heartbeat_at — the whole
         # point of this fix (see db.py's own header on why this exists).
         with db.staff_tx(conn) as cur:
             cur.execute(
@@ -174,16 +143,9 @@ def main() -> int:
         with db.staff_tx(conn) as cur:
             cur.execute("DELETE FROM job_queue WHERE id = %s", (test_job_id,))
     finally:
-        # The Q9000000001 fixture row in leadsource_raw_records is NOT
-        # cleaned up here, deliberately — no role has DELETE on that table
-        # (040_leadsource.sql: upsert-only, by design), so there is no
-        # application-layer way to remove it. It's harmless and permanent:
-        # a fake corp_number nothing real ever matches, re-upserted (not
-        # duplicated) by this same test every run via ON CONFLICT DO UPDATE.
         with db.staff_tx(conn) as cur:
             cur.execute("DELETE FROM organizations WHERE id IN (%s, %s)", (enabled_id, disabled_id))
         conn.close()
-        raw_conn.close()
 
     print(f"\n{passed} passed, {failed} failed.")
     return 1 if failed else 0

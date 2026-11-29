@@ -20,6 +20,7 @@ import signal
 import sys
 import time
 import traceback
+from datetime import date
 
 import db
 import enrich
@@ -40,6 +41,19 @@ def _handle_signal(signum, _frame):
     _stop = True
 
 
+def parse_target_date(payload: dict | None) -> date | None:
+    """payload.target_date, if the job carries one, is honored explicitly
+    — it wasn't being read at all before this fix, so every ingest job
+    silently ran against "most recent workday as of whenever the worker
+    actually claims it" regardless of what date the job was enqueued
+    for. Harmless for the normal same-morning cron case (claimed within
+    seconds of being queued), but wrong for a deliberate catch-up job
+    enqueued for a specific past date, or any job that sits queued
+    across a day boundary before being claimed."""
+    payload = payload or {}
+    return date.fromisoformat(payload["target_date"]) if payload.get("target_date") else None
+
+
 def run_job(conn, job: dict) -> None:
     if job["kind"] == "leadsource.enrich":
         result = enrich.run_enrichment_job(conn, job)
@@ -54,7 +68,7 @@ def run_job(conn, job: dict) -> None:
 
     raw_conn = db.connect_raw()
     try:
-        result = ingest.run_ingest(conn, raw_conn)
+        result = ingest.run_ingest(conn, raw_conn, target_date=parse_target_date(job["payload"]))
         log.info("ingest result: %s", json.dumps(result))
     finally:
         raw_conn.close()

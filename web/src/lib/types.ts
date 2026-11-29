@@ -1241,6 +1241,13 @@ export interface LeadSourceLead {
   business_type_guess_is_guess: true | null;
 }
 
+export interface LeadSourceLeadsPage {
+  items: LeadSourceLead[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 export interface LeadSourceFilters {
   counties: string[];
   zips: string[];

@@ -9,6 +9,19 @@ Phase 1: ~22:00-23:00 Eastern) — same split as scripts/crawl.py: this
 script only enqueues, workers/leadsource/worker.py claims and runs it.
 dedupe_key is keyed on the target workday, so a second run the same day
 (a retried cron tick, say) is a no-op, not a duplicate ingest.
+
+Connects as the APP role (venturelyx_app / APP_DB_USER), not the bare
+Postgres superuser this script originally used — that superuser's own
+password only gets set once, at container/volume init time, and nothing
+ever re-syncs it after a later credential rotation (unlike the app
+role's password, which scripts/migrate.sh re-applies via ALTER ROLE on
+every run). That drift is exactly what silently broke this cron for
+several days running (2026-11-23 through 2026-11-25) — confirmed live:
+the app role's own password was correct the whole time this was broken.
+The app role isn't a superuser, so it doesn't bypass RLS the way the old
+connection implicitly did; app.is_staff is set explicitly instead, the
+same way every other platform-wide (org_id IS NULL) write in this
+codebase does it (see workers/*/db.py's staff_tx).
 """
 from __future__ import annotations
 
@@ -20,6 +33,8 @@ from datetime import date, timedelta
 
 import psycopg
 from psycopg.rows import dict_row
+
+from cron_common import alert
 
 
 def most_recent_workday(today: date) -> date:
@@ -36,22 +51,29 @@ def main() -> int:
 
     dsn = os.environ.get("DB_DSN")
     if not dsn:
+        alert("leadsource_due", "DB_DSN not set")
         print("FATAL: DB_DSN not set", file=sys.stderr)
         return 1
 
-    conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=True)
-    cur = conn.cursor()
+    try:
+        conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=True)
+        cur = conn.cursor()
+        cur.execute("SELECT set_config('app.is_staff', 'on', false)")
 
-    target = most_recent_workday(date.today())
-    dedupe_key = f"leadsource.ingest:{target.strftime('%Y%m%d')}"
+        target = most_recent_workday(date.today())
+        dedupe_key = f"leadsource.ingest:{target.strftime('%Y%m%d')}"
 
-    cur.execute(
-        """INSERT INTO job_queue (org_id, kind, payload, dedupe_key, priority)
-           VALUES (NULL, 'leadsource.ingest', %s, %s, 80)
-           ON CONFLICT DO NOTHING RETURNING id""",
-        (json.dumps({"target_date": target.isoformat(), "trigger": "cron"}), dedupe_key),
-    )
-    row = cur.fetchone()
+        cur.execute(
+            """INSERT INTO job_queue (org_id, kind, payload, dedupe_key, priority)
+               VALUES (NULL, 'leadsource.ingest', %s, %s, 80)
+               ON CONFLICT DO NOTHING RETURNING id""",
+            (json.dumps({"target_date": target.isoformat(), "trigger": "cron"}), dedupe_key),
+        )
+        row = cur.fetchone()
+    except Exception as e:
+        alert("leadsource_due", str(e))
+        raise
+
     if row:
         print(f"queued #{row['id']}  target_date={target.isoformat()}")
     else:

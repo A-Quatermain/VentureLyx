@@ -10,6 +10,12 @@ ingest's 05:00 UTC slot, so a ~90-minute backfill run never overlaps it).
 Same split as leadsource_due.py: this only enqueues, worker.py claims and
 runs it. dedupe_key is keyed on the calendar quarter, so a retried cron
 tick the same quarter is a no-op, not a second multi-gigabyte download.
+
+Connects as the APP role, not the bare Postgres superuser this script
+originally used — see leadsource_due.py's own header for the real bug
+that caused (a password that only gets set once, at container/volume
+init, with nothing re-syncing it after a later rotation — unlike the app
+role's password, which scripts/migrate.sh keeps current).
 """
 from __future__ import annotations
 
@@ -21,6 +27,8 @@ from datetime import date
 
 import psycopg
 from psycopg.rows import dict_row
+
+from cron_common import alert
 
 
 def current_quarter_key(today: date) -> str:
@@ -35,22 +43,29 @@ def main() -> int:
 
     dsn = os.environ.get("DB_DSN")
     if not dsn:
+        alert("leadsource_quarterly_due", "DB_DSN not set")
         print("FATAL: DB_DSN not set", file=sys.stderr)
         return 1
 
-    conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=True)
-    cur = conn.cursor()
+    try:
+        conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=True)
+        cur = conn.cursor()
+        cur.execute("SELECT set_config('app.is_staff', 'on', false)")
 
-    quarter = current_quarter_key(date.today())
-    dedupe_key = f"leadsource.quarterly_backfill:{quarter}"
+        quarter = current_quarter_key(date.today())
+        dedupe_key = f"leadsource.quarterly_backfill:{quarter}"
 
-    cur.execute(
-        """INSERT INTO job_queue (org_id, kind, payload, dedupe_key, priority)
-           VALUES (NULL, 'leadsource.quarterly_backfill', %s, %s, 90)
-           ON CONFLICT DO NOTHING RETURNING id""",
-        (json.dumps({"quarter": quarter, "trigger": "cron"}), dedupe_key),
-    )
-    row = cur.fetchone()
+        cur.execute(
+            """INSERT INTO job_queue (org_id, kind, payload, dedupe_key, priority)
+               VALUES (NULL, 'leadsource.quarterly_backfill', %s, %s, 90)
+               ON CONFLICT DO NOTHING RETURNING id""",
+            (json.dumps({"quarter": quarter, "trigger": "cron"}), dedupe_key),
+        )
+        row = cur.fetchone()
+    except Exception as e:
+        alert("leadsource_quarterly_due", str(e))
+        raise
+
     if row:
         print(f"queued #{row['id']}  quarter={quarter}")
     else:

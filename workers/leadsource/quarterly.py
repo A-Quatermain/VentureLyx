@@ -20,6 +20,22 @@ the next one starts (sunbiz.extract_quarterly_member /
 parser.iter_cor_records) — at most one member's worth of disk in use at
 any time, and the memory footprint stays flat (a chunked read, never the
 whole file in a list) regardless of file size.
+
+This fills leadsource_raw_records ONLY — it does NOT fan anything out
+into any org's leadsource_leads. An early version of this job did
+(fan_out_backfill_matches, still here below but no longer called from
+run_quarterly_backfill), on the theory that "the org already asked for
+this filing_type/county combination via leadsource_settings" was enough
+justification — it wasn't: that put 678,539 leads straight into each
+enabled org's list in one shot, with no cap, no preview, and no action
+from the owner, which is exactly the kind of silent bulk change this
+app's own conventions elsewhere (saved-search preview-then-import,
+Grow's own "a human clicks" ethos) exist to prevent. Recovered history
+now reaches an org's leads ONLY through its own saved searches
+(routes/leadsource.ts's /leadsource/search/preview + /leadsource/leads/import,
+capped at 500 per import, count shown before the owner commits) — the
+exact same self-serve path for a lead from last quarter as for one from
+yesterday's daily file, with no special bulk bypass for either.
 """
 from __future__ import annotations
 
@@ -30,7 +46,6 @@ import shutil
 import time
 
 import db
-import ingest
 import parser
 import sunbiz
 import zips
@@ -84,48 +99,6 @@ def upsert_batch(raw_conn, batch: list[dict]) -> None:
                    ON CONFLICT (source, source_id) DO UPDATE SET raw = EXCLUDED.raw, last_seen_at = now()""",
                 (rec["corp_number"], json.dumps(rec)),
             )
-
-
-def fan_out_backfill_for_org(conn, org: dict) -> dict:
-    """The per-org half of the fan-out — pulled out of
-    fan_out_backfill_matches() so a test can exercise it against one
-    synthetic org without also re-running it against every real
-    LeadSource-enabled org in this database (a 680k-row SQL scan plus a
-    row-by-row fan-out loop against real production orgs is not something
-    a unit test should ever trigger as a side effect — confirmed the hard
-    way once already in Phase 4).
-
-    Filters in SQL on the JSONB columns rather than pulling the full `raw`
-    blob for every row into Python — the global-matched set alone is
-    ~680k rows; loading all of them as parsed dicts would multiply that by
-    a wide margin and risk the worker's own memory limit. No date-window
-    filter: recovering history outside any daily window is the whole
-    point of this backfill existing."""
-    org_id = str(org["id"])
-    with db.staff_tx(conn) as cur:
-        cur.execute(
-            """SELECT source_id, raw->>'zip' AS zip FROM leadsource_raw_records
-                WHERE source = 'fl_sunbiz_cor' AND raw->>'status' = 'A' AND raw->>'filing_type' = ANY(%s)""",
-            (list(org["filing_types"]),),
-        )
-        rows = cur.fetchall()
-    matched_ids = [r["source_id"] for r in rows if zips.zip_matches_counties(r["zip"] or "", list(org["counties"]))]
-    inserted = ingest.fan_out(conn, org_id, "fl_sunbiz_cor", [{"corp_number": sid} for sid in matched_ids], "corp_number")
-    return {"matched": len(matched_ids), "new_leads": inserted}
-
-
-def fan_out_backfill_matches(conn) -> dict:
-    """One-off fan-out over everything now sitting in leadsource_raw_records
-    (not just what this run added — also self-heals any daily-ingested
-    record an org's settings would match but somehow missed) — each org
-    gets records matching ITS OWN filing_types/counties, not the global
-    union used to decide what the backfill stored."""
-    per_org: dict[str, dict] = {}
-    for org in ingest.get_enabled_orgs(conn):
-        result = fan_out_backfill_for_org(conn, org)
-        per_org[org["name"]] = result
-        log.info("quarterly fan-out org=%s matched=%d new_leads=%d", org["name"], result["matched"], result["new_leads"])
-    return per_org
 
 
 def run_quarterly_backfill(conn, raw_conn) -> dict:
@@ -194,12 +167,15 @@ def run_quarterly_backfill(conn, raw_conn) -> dict:
         os.remove(ZIP_PATH)
     shutil.rmtree(WORK_DIR, ignore_errors=True)
 
-    per_org = fan_out_backfill_matches(conn)
     elapsed = time.time() - started
 
+    # No fan-out here, deliberately — see this module's own header.
+    # leadsource_raw_records is now populated; whether and how much of
+    # it reaches any org's actual lead list is entirely up to that org's
+    # own saved searches from here on.
     return {
         "status": "ok", "total_scanned": total_scanned, "total_matched": total_matched,
-        "total_upserted": total_upserted, "per_member": per_member, "per_org": per_org,
+        "total_upserted": total_upserted, "per_member": per_member,
         "filters": {"filing_types": sorted(filters["filing_types"]), "counties": sorted(filters["counties"])},
         "elapsed_s": round(elapsed, 1),
     }

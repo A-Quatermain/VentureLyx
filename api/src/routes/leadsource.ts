@@ -194,30 +194,51 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
   const leadsQuery = z.object({
     enrichment_status: z.enum(['new', 'enriching', 'enriched', 'skipped']).optional(),
     source: z.enum(['fl_sunbiz_cor', 'fl_sunbiz_fic']).optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    page_size: z.coerce.number().int().min(1).max(100).default(50),
   });
 
+  // Real server-side pagination — a flat LIMIT 1000 with no offset used
+  // to silently truncate anything past the first 1000 leads, with no way
+  // for the owner to see more and no indication more existed. Backed by
+  // (org_id, first_seen_at DESC) — 045_leadsource_leads_pagination.sql,
+  // added once an unrelated bug (now fixed — see quarterly.py's own
+  // header) put 678k+ leads in a single org and made the missing index
+  // actually matter.
   app.get('/leadsource/leads', async (req) => {
     req.requireRole('viewer');
     await requireLeadSourceEnabled(req);
-    const { enrichment_status, source } = leadsQuery.parse(req.query);
+    const { enrichment_status, source, page, page_size } = leadsQuery.parse(req.query);
 
-    const rows = await req.db((q) =>
-      q.rows<{ business_name: string | null; [k: string]: unknown }>(
-        `SELECT id, source, source_id, enrichment_status, business_name, business_type,
-                principal_address, principal_city, principal_state, principal_zip,
-                file_date, registered_agent_name, registered_agent_type, phone, email,
-                first_seen_at, last_seen_at
-           FROM leadsource_lead_detail
-          WHERE ($1::text IS NULL OR enrichment_status = $1)
-            AND ($2::text IS NULL OR source = $2)
-          ORDER BY first_seen_at DESC
-          LIMIT 1000`,
-        [enrichment_status ?? null, source ?? null],
-      ),
-    );
-    // business_type (above) is the real recorded legal filing type — this
-    // is a SEPARATE, genuinely guessed field, always labeled as such.
-    return rows.map((r) => ({ ...r, ...guessBusinessType(r.business_name) }));
+    return req.db(async (q) => {
+      const [rows, countRow] = await Promise.all([
+        q.rows<{ business_name: string | null; [k: string]: unknown }>(
+          `SELECT id, source, source_id, enrichment_status, business_name, business_type,
+                  principal_address, principal_city, principal_state, principal_zip,
+                  file_date, registered_agent_name, registered_agent_type, phone, email,
+                  first_seen_at, last_seen_at
+             FROM leadsource_lead_detail
+            WHERE ($1::text IS NULL OR enrichment_status = $1)
+              AND ($2::text IS NULL OR source = $2)
+            ORDER BY first_seen_at DESC
+            LIMIT $3 OFFSET $4`,
+          [enrichment_status ?? null, source ?? null, page_size, (page - 1) * page_size],
+        ),
+        q.one<{ total: number }>(
+          `SELECT count(*)::int AS total FROM leadsource_lead_detail
+            WHERE ($1::text IS NULL OR enrichment_status = $1)
+              AND ($2::text IS NULL OR source = $2)`,
+          [enrichment_status ?? null, source ?? null],
+        ),
+      ]);
+      // business_type (above) is the real recorded legal filing type —
+      // this is a SEPARATE, genuinely guessed field, always labeled as such.
+      return {
+        items: rows.map((r) => ({ ...r, ...guessBusinessType(r.business_name) })),
+        total: countRow?.total ?? 0,
+        page, page_size,
+      };
+    });
   });
 
   app.patch('/leadsource/leads/:id', async (req) => {

@@ -11,7 +11,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import type {
   SummaryResponse, LeadSourceLead, LeadSourceEnrichmentStatus,
-  LeadSourceFilters, LeadSourceSavedSearch, LeadSourceSearchResult, LeadSourceStateSupport,
+  LeadSourceFilters, LeadSourceSavedSearch, LeadSourceSearchResult, LeadSourceStateSupport, LeadSourceLeadsPage,
 } from '@/lib/types';
 
 // Same "missing key = enabled" vs "missing key = disabled" split
@@ -371,8 +371,14 @@ function LeadSourceSearchPanel() {
   );
 }
 
-const LEADS_KEY = (status: string, source: string) =>
-  `/leadsource/leads?${[status !== 'all' ? `enrichment_status=${status}` : '', source !== 'all' ? `source=${source}` : ''].filter(Boolean).join('&')}`;
+const LEADS_PAGE_SIZE = 50;
+
+const LEADS_KEY = (status: string, source: string, page: number) =>
+  `/leadsource/leads?${[
+    status !== 'all' ? `enrichment_status=${status}` : '',
+    source !== 'all' ? `source=${source}` : '',
+    `page=${page}`, `page_size=${LEADS_PAGE_SIZE}`,
+  ].filter(Boolean).join('&')}`;
 
 const STATUS_LABEL: Record<LeadSourceEnrichmentStatus, string> = {
   new: 'New', enriching: 'Enriching', enriched: 'Enriched', skipped: 'Skipped',
@@ -381,11 +387,23 @@ const STATUS_LABEL: Record<LeadSourceEnrichmentStatus, string> = {
 function LeadSourceTab() {
   const [status, setStatus] = useState<'all' | LeadSourceEnrichmentStatus>('all');
   const [source, setSource] = useState<'all' | 'fl_sunbiz_cor' | 'fl_sunbiz_fic'>('all');
-  const key = LEADS_KEY(status, source);
-  const { data: leads, isLoading, error } = useApi<LeadSourceLead[]>(key);
+  const [page, setPage] = useState(1);
+  const key = LEADS_KEY(status, source, page);
+  const { data, isLoading, error } = useApi<LeadSourceLeadsPage>(key);
+  const leads = data?.items;
+  const totalPages = data ? Math.max(1, Math.ceil(data.total / LEADS_PAGE_SIZE)) : 1;
   const role = useRole();
   const canExport = atLeast(role, 'owner');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  function changeStatus(s: 'all' | LeadSourceEnrichmentStatus) {
+    setStatus(s);
+    setPage(1); // a filter change invalidates the current page position
+  }
+  function changeSource(s: 'all' | 'fl_sunbiz_cor' | 'fl_sunbiz_fic') {
+    setSource(s);
+    setPage(1);
+  }
 
   async function setEnrichment(id: string, next: LeadSourceEnrichmentStatus) {
     setUpdatingId(id);
@@ -421,7 +439,7 @@ function LeadSourceTab() {
         {(['all', 'new', 'enriching', 'enriched', 'skipped'] as const).map((s) => (
           <button
             key={s}
-            onClick={() => setStatus(s)}
+            onClick={() => changeStatus(s)}
             className={`rounded-full px-3 py-1.5 text-xs font-medium ${status === s ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-muted/70'}`}
           >
             {s === 'all' ? 'All statuses' : STATUS_LABEL[s]}
@@ -430,7 +448,7 @@ function LeadSourceTab() {
         {(['all', 'fl_sunbiz_cor', 'fl_sunbiz_fic'] as const).map((s) => (
           <button
             key={s}
-            onClick={() => setSource(s)}
+            onClick={() => changeSource(s)}
             className={`rounded-full px-3 py-1.5 text-xs font-medium ${source === s ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-muted/70'}`}
           >
             {s === 'all' ? 'All sources' : s === 'fl_sunbiz_cor' ? 'Corporate filings' : 'Fictitious names'}
@@ -489,6 +507,28 @@ function LeadSourceTab() {
           </table>
         )}
       </Card>
+
+      {data && data.total > 0 && (
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <span>{data.total.toLocaleString()} lead{data.total === 1 ? '' : 's'} — page {page} of {totalPages}</span>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1}
+              className="rounded-full bg-muted px-3 py-1.5 font-medium text-muted-foreground hover:bg-muted/70 disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <button
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages}
+              className="rounded-full bg-muted px-3 py-1.5 font-medium text-muted-foreground hover:bg-muted/70 disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
