@@ -77,6 +77,41 @@ export default async function adminRoutes(app: FastifyInstance) {
     });
   });
 
+  // A failed cron run (scripts/leadsource_due.py etc.) used to surface
+  // only in that job's own per-run log file — nobody was watching it,
+  // confirmed live (046_cron_health.sql's own header has the story).
+  // Every run upserts its own row there now; this is what actually makes
+  // that visible rather than requiring someone to go find the right log.
+  // Each job's own cadence matters here — a quarterly job going quiet
+  // for 80 days is normal, a daily one going quiet for more than a day
+  // is not.
+  const CRON_EXPECTED_CADENCE_HOURS: Record<string, number> = {
+    leadsource_due: 26, // fires daily; +2h buffer past the usual 24
+    leadsource_quarterly_due: 2200, // fires ~every 90 days; +~3 day buffer
+  };
+
+  app.get('/admin/cron-health', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+
+    return withPlatform(async (q) => {
+      await auditAdmin(q, req, 'admin.cron_health.view');
+      const rows = await q.rows<{
+        job_name: string; last_attempt_at: string | null; last_success_at: string | null; last_error: string | null;
+      }>(`SELECT job_name, last_attempt_at, last_success_at, last_error FROM cron_health ORDER BY job_name`);
+
+      const seen = new Set(rows.map((r) => r.job_name));
+      const missing = Object.keys(CRON_EXPECTED_CADENCE_HOURS)
+        .filter((name) => !seen.has(name))
+        .map((job_name) => ({ job_name, last_attempt_at: null, last_success_at: null, last_error: null }));
+
+      return [...rows, ...missing].map((r) => {
+        const cadenceHours = CRON_EXPECTED_CADENCE_HOURS[r.job_name] ?? 26;
+        const ageHours = r.last_attempt_at ? (Date.now() - new Date(r.last_attempt_at).getTime()) / 3_600_000 : Infinity;
+        return { ...r, is_stale: ageHours > cadenceHours };
+      });
+    });
+  });
+
   // ---- Users ------------------------------------------------------------
   app.get('/admin/users', async (req, reply) => {
     if (!requireStaffOrNotFound(req, reply)) return;

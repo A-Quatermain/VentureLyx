@@ -1,17 +1,65 @@
 'use client';
 
 import Link from 'next/link';
-import { Users, Buildings, ListChecks } from '@phosphor-icons/react';
+import { Users, Buildings, ListChecks, Warning, CheckCircle } from '@phosphor-icons/react';
 import { useApi } from '@/lib/useApi';
 import { PageHeader } from '@/components/Primitives';
 import { Card } from '@/components/ui/Card';
-import type { AdminSummary } from '@/lib/types';
+import type { AdminSummary, CronHealthEntry } from '@/lib/types';
 
 const TILES = [
   { key: 'userCount', label: 'Users', icon: Users, href: '/admin/users' },
   { key: 'orgCount', label: 'Organizations', icon: Buildings, href: '/admin/organizations' },
   { key: 'waitlistNewCount', label: 'New waitlist signups', icon: ListChecks, href: '/admin/waitlist' },
 ] as const;
+
+const JOB_LABEL: Record<string, string> = {
+  leadsource_due: 'LeadSource daily ingest',
+  leadsource_quarterly_due: 'LeadSource quarterly backfill',
+};
+
+function timeAgo(iso: string | null): string {
+  if (!iso) return 'never';
+  const ms = Date.now() - new Date(iso).getTime();
+  const hours = ms / 3_600_000;
+  if (hours < 1) return `${Math.round(ms / 60_000)}m ago`;
+  if (hours < 48) return `${Math.round(hours)}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
+function CronHealthCard() {
+  const { data, isLoading } = useApi<CronHealthEntry[]>('/admin/cron-health');
+  const anyStale = data?.some((e) => e.is_stale || e.last_error);
+
+  return (
+    <Card className="p-6">
+      <div className="mb-3 flex items-center gap-2">
+        {anyStale ? <Warning size={20} weight="fill" className="text-destructive" /> : <CheckCircle size={20} weight="fill" className="text-success" />}
+        <p className="font-display text-lg font-bold tracking-tight">Cron health</p>
+      </div>
+      {isLoading || !data ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : (
+        <div className="space-y-2">
+          {data.map((e) => (
+            <div key={e.job_name} className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm">
+              <div>
+                <p className="font-medium">{JOB_LABEL[e.job_name] ?? e.job_name}</p>
+                <p className="text-xs text-muted-foreground">
+                  last attempt {timeAgo(e.last_attempt_at)} · last success {timeAgo(e.last_success_at)}
+                  {e.last_error && <span className="text-destructive"> · {e.last_error.slice(0, 80)}</span>}
+                </p>
+              </div>
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${e.is_stale || e.last_error ? 'bg-destructive/10 text-destructive' : 'bg-success/10 text-success'}`}>
+                {e.is_stale ? 'Overdue' : e.last_error ? 'Last run failed' : 'Healthy'}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 export default function AdminDashboardPage() {
   const { data, isLoading } = useApi<AdminSummary>('/admin/summary');
@@ -31,6 +79,9 @@ export default function AdminDashboardPage() {
             </Card>
           </Link>
         ))}
+      </div>
+      <div className="mt-4">
+        <CronHealthCard />
       </div>
     </div>
   );

@@ -34,7 +34,9 @@ from datetime import date, timedelta
 import psycopg
 from psycopg.rows import dict_row
 
-from cron_common import alert
+from cron_common import alert, record_attempt
+
+JOB_NAME = "leadsource_due"
 
 
 def most_recent_workday(today: date) -> date:
@@ -55,8 +57,17 @@ def main() -> int:
         print("FATAL: DB_DSN not set", file=sys.stderr)
         return 1
 
+    # A connection that never opens can't write cron_health either — that
+    # case is covered by alert()'s file write plus this job's row simply
+    # going stale, visible on the admin dashboard's "Cron health" card
+    # (GET /admin/cron-health) without needing an explicit error recorded.
     try:
         conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=True)
+    except Exception as e:
+        alert("leadsource_due", str(e))
+        raise
+
+    try:
         cur = conn.cursor()
         cur.execute("SELECT set_config('app.is_staff', 'on', false)")
 
@@ -70,8 +81,13 @@ def main() -> int:
             (json.dumps({"target_date": target.isoformat(), "trigger": "cron"}), dedupe_key),
         )
         row = cur.fetchone()
+        record_attempt(conn, JOB_NAME, success=True)
     except Exception as e:
         alert("leadsource_due", str(e))
+        try:
+            record_attempt(conn, JOB_NAME, success=False, error=str(e)[:2000])
+        except Exception:
+            pass  # the connection itself is fine (we're past that try above) but the health write failed too — the file alert still has it
         raise
 
     if row:

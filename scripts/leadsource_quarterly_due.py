@@ -28,7 +28,9 @@ from datetime import date
 import psycopg
 from psycopg.rows import dict_row
 
-from cron_common import alert
+from cron_common import alert, record_attempt
+
+JOB_NAME = "leadsource_quarterly_due"
 
 
 def current_quarter_key(today: date) -> str:
@@ -49,6 +51,11 @@ def main() -> int:
 
     try:
         conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=True)
+    except Exception as e:
+        alert("leadsource_quarterly_due", str(e))
+        raise
+
+    try:
         cur = conn.cursor()
         cur.execute("SELECT set_config('app.is_staff', 'on', false)")
 
@@ -62,8 +69,13 @@ def main() -> int:
             (json.dumps({"quarter": quarter, "trigger": "cron"}), dedupe_key),
         )
         row = cur.fetchone()
+        record_attempt(conn, JOB_NAME, success=True)
     except Exception as e:
         alert("leadsource_quarterly_due", str(e))
+        try:
+            record_attempt(conn, JOB_NAME, success=False, error=str(e)[:2000])
+        except Exception:
+            pass
         raise
 
     if row:

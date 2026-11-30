@@ -1669,6 +1669,14 @@ export interface AdminSummary {
   waitlistNewCount: number;
 }
 
+export interface CronHealthEntry {
+  job_name: string;
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  last_error: string | null;
+  is_stale: boolean;
+}
+
 export interface AdminUser {
   id: string;
   email: string;
