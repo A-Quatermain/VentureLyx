@@ -8,7 +8,7 @@ export default async function AiTeamLayout({ children }: { children: React.React
   const me = await getServerSession();
   const org = me.organizations?.find((o) => o.id === me.currentOrgId);
   const modules = (org?.modules as Record<string, boolean> | undefined) ?? {};
-  if (modules.ai_team === false) {
+  if (modules.ai_team !== true) {
     return <ModuleDisabledPage icon={Robot} label="AI Team" moduleKey="ai_team" />;
   }
   return <>{children}</>;

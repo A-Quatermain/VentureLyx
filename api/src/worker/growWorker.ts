@@ -80,7 +80,7 @@ const MAX_ATTEMPTS = 3;
 // rule, expressed in SQL: a NULL (key absent) or true both count as
 // enabled, only a literal false excludes the org. This worker runs
 // entirely outside the HTTP API (withTenant/withPlatform straight against
-// Postgres), so moduleWriteGate's preHandler never sees these writes —
+// Postgres), so moduleGate's preHandler never sees these writes —
 // without this, toggling Grow off in the admin console would stop new API
 // calls but not the already-running planner/sender loops from continuing
 // to queue and send real mail for that org.

@@ -8,7 +8,7 @@ export default async function GrowLayout({ children }: { children: React.ReactNo
   const me = await getServerSession();
   const org = me.organizations?.find((o) => o.id === me.currentOrgId);
   const modules = (org?.modules as Record<string, boolean> | undefined) ?? {};
-  if (modules.grow === false) {
+  if (modules.grow !== true) {
     return <ModuleDisabledPage icon={TrendUp} label="Grow" moduleKey="grow" />;
   }
   return <>{children}</>;

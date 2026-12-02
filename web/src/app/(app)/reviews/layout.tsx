@@ -8,7 +8,7 @@ export default async function ReviewsLayout({ children }: { children: React.Reac
   const me = await getServerSession();
   const org = me.organizations?.find((o) => o.id === me.currentOrgId);
   const modules = (org?.modules as Record<string, boolean> | undefined) ?? {};
-  if (modules.reviews === false) {
+  if (modules.reviews !== true) {
     return <ModuleDisabledPage icon={Star} label="Reviews" moduleKey="reviews" />;
   }
   return <>{children}</>;

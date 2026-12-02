@@ -686,10 +686,10 @@ function ScannerTab({ siteId, onFixIssue }: { siteId: string; onFixIssue: (code:
   );
 }
 
-// organizations.modules: an absent key means enabled — only an explicit
-// false is off (api/src/lib/moduleAccess.ts), same rule Command Center uses.
+// organizations.modules: an absent key means DISABLED now — only an
+// explicit true turns it on (api/src/lib/moduleAccess.ts's moduleGate).
 function moduleOn(summary: SummaryResponse | undefined, key: string): boolean {
-  return summary?.org.modules?.[key] !== false;
+  return summary?.org.modules?.[key] === true;
 }
 
 // Gauge-card body before a site's first score. Reads the site's latest

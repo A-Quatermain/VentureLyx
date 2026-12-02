@@ -11,7 +11,7 @@ import {
   logAiUsage, streamAI, streamEventsToSSE, resolveAIContext, staticEvents, CAP_MESSAGE,
 } from '../lib/ai.js';
 import { HttpError, requireProvisioned } from '../plugins/context.js';
-import { moduleWriteGate } from '../lib/moduleAccess.js';
+import { moduleGate } from '../lib/moduleAccess.js';
 import { computeGrowthScore } from '../lib/growthScore.js';
 import { getSenderProfile } from '../lib/growTemplate.js';
 import type { Querier } from '../lib/db.js';
@@ -152,7 +152,7 @@ export default async function aiRoutes(app: FastifyInstance) {
   ] as const;
   const ISSUE_FIX_CODES = [...TITLE_META_CODES, ...SCHEMA_CODES] as const;
 
-  app.post('/ai/seo-issue-fix/stream', { preHandler: moduleWriteGate('scaleseo') }, async (req, reply) => {
+  app.post('/ai/seo-issue-fix/stream', { preHandler: [moduleGate('scaleseo', false), moduleGate('ai_team', false)] }, async (req, reply) => {
     req.requireRole('staff');
     const orgId = req.ctx.orgId!;
     const feature = 'seo_issue_fix' as const;
@@ -212,7 +212,7 @@ export default async function aiRoutes(app: FastifyInstance) {
   // card just reused the Growth Strategist (org-wide opportunities/signals,
   // nothing about THIS site's crawl) — this is scoped to one site's actual
   // findings instead.
-  app.post('/ai/seo-recommendations/stream', { preHandler: moduleWriteGate('scaleseo') }, async (req, reply) => {
+  app.post('/ai/seo-recommendations/stream', { preHandler: [moduleGate('scaleseo', false), moduleGate('ai_team', false)] }, async (req, reply) => {
     req.requireRole('viewer');
     const orgId = req.ctx.orgId!;
     const feature = 'seo_recommendations' as const;
@@ -301,7 +301,7 @@ export default async function aiRoutes(app: FastifyInstance) {
   // tracked competitor's latest seo_competitor_crawls row — never anything
   // about rankings, traffic or backlinks, since the crawl itself never
   // measured those either.
-  app.post('/ai/competitor-critique/stream', { preHandler: moduleWriteGate('scaleseo') }, async (req, reply) => {
+  app.post('/ai/competitor-critique/stream', { preHandler: [moduleGate('scaleseo', false), moduleGate('ai_team', false)] }, async (req, reply) => {
     req.requireRole('viewer');
     const orgId = req.ctx.orgId!;
     const feature = 'competitor_critique' as const;
@@ -385,7 +385,7 @@ export default async function aiRoutes(app: FastifyInstance) {
   // Content Writer, per ai-team/page.tsx's own ASSISTANTS list: module
   // 'ScaleSEO', not 'AI Team' — that page is a roster view over features
   // that live in their owning modules, not a module with its own routes.
-  app.post('/ai/page-generation/stream', { preHandler: moduleWriteGate('scaleseo') }, async (req, reply) => {
+  app.post('/ai/page-generation/stream', { preHandler: [moduleGate('scaleseo', false), moduleGate('ai_team', false)] }, async (req, reply) => {
     req.requireRole('staff');
     const orgId = req.ctx.orgId!;
     const feature = 'page_generation' as const;
@@ -427,7 +427,7 @@ export default async function aiRoutes(app: FastifyInstance) {
   // than trusted from the request body — a client can't ask the model to
   // reply to fabricated review content this way.
   // Reputation Assistant, per ai-team/page.tsx: module 'Reviews'.
-  app.post('/ai/review-response/stream', { preHandler: moduleWriteGate('reviews') }, async (req, reply) => {
+  app.post('/ai/review-response/stream', { preHandler: [moduleGate('reviews', false), moduleGate('ai_team', false)] }, async (req, reply) => {
     req.requireRole('staff');
     const orgId = req.ctx.orgId!;
     const feature = 'review_response' as const;
@@ -479,7 +479,7 @@ export default async function aiRoutes(app: FastifyInstance) {
   // deliberately Grow's job), so the only human-confirm step this needs is
   // the owner reading the draft and sending it themselves however they
   // already contact this person.
-  app.post('/ai/followup-assistant/stream', { preHandler: moduleWriteGate('operate') }, async (req, reply) => {
+  app.post('/ai/followup-assistant/stream', { preHandler: [moduleGate('operate', false), moduleGate('ai_team', false)] }, async (req, reply) => {
     req.requireRole('staff');
     const orgId = req.ctx.orgId!;
     const feature = 'followup_assistant' as const;

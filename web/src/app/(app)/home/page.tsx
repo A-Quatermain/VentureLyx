@@ -214,12 +214,12 @@ export default function CommandCenter() {
   const funnel = summary.pipelineFunnel ?? [];
   const funnelMax = Math.max(1, ...funnel.map((f) => f.count));
 
-  // organizations.modules: an absent key means enabled (same rule
-  // api/src/lib/moduleAccess.ts enforces on writes) — only an explicit
-  // `false` hides a tile. Growth Score itself is never hidden here since
+  // organizations.modules: an absent key means DISABLED now (same rule
+  // api/src/lib/moduleAccess.ts's moduleGate enforces) — only an explicit
+  // `true` shows a tile. Growth Score itself is never hidden here since
   // it blends all three and already degrades to "—" with no data.
   const modules = summary.org.modules;
-  const moduleOn = (key: string) => modules?.[key] !== false;
+  const moduleOn = (key: string) => modules?.[key] === true;
   const showOperateTiles = moduleOn('operate');
   const showScaleSeo = moduleOn('scaleseo');
   const showReviews = moduleOn('reviews');

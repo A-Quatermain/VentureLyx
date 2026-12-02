@@ -25,7 +25,7 @@ import { z } from 'zod';
 import { withPlatform, type Querier } from '../lib/db.js';
 import { requireStaffOrNotFound } from '../lib/staffGuard.js';
 import { encryptSecret } from '../lib/auth.js';
-import { invalidatePaymentGateCache, HttpError } from '../plugins/context.js';
+import { invalidatePaymentGateCache, invalidateSignupsPauseCache, HttpError } from '../plugins/context.js';
 import { invalidateSmtpCache, sendEmail } from '../lib/email.js';
 
 async function auditAdmin(
@@ -198,11 +198,13 @@ export default async function adminRoutes(app: FastifyInstance) {
     modules: z.record(z.enum(MODULE_KEYS), z.boolean()),
   });
 
-  // Manual entitlement toggle for founding clients ahead of Stripe — see
-  // the chat response this shipped with for the scope boundary: this
-  // records intent in organizations.modules, it does not (yet) gate access
-  // anywhere else in the app. Merges into the existing jsonb rather than
-  // replacing it, so a partial {grow: false} body only touches that key.
+  // Manual entitlement toggle for founding clients ahead of Stripe, or any
+  // other admin grant outside the Stripe webhook's own writes — this is
+  // one of the two ways (the other being syncEntitlements on a webhook
+  // event) organizations.modules gets written, and lib/moduleAccess.ts's
+  // moduleGate enforces it on every billable-module route, reads
+  // included. Merges into the existing jsonb rather than replacing it, so
+  // a partial {grow: false} body only touches that key.
   app.patch('/admin/organizations/:id/modules', async (req, reply) => {
     if (!requireStaffOrNotFound(req, reply)) return;
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
@@ -377,6 +379,37 @@ export default async function adminRoutes(app: FastifyInstance) {
     });
     invalidatePaymentGateCache();
     return { ok: true, enabled };
+  });
+
+  // signups_paused: db/migrations/047's emergency stop on new account/org
+  // creation (POST /auth/register, POST /orgs) — distinct from the payment
+  // gate above, which is about locking *existing* unpaid orgs out of
+  // modules. This one stops new ones from being created at all.
+  app.get('/admin/settings/signups-pause', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+    return withPlatform(async (q) => {
+      const row = await q.one<{ value: boolean }>(
+        `SELECT value FROM platform_settings WHERE key = 'signups_paused'`,
+      );
+      return { paused: row?.value ?? false };
+    });
+  });
+
+  app.patch('/admin/settings/signups-pause', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+    const { paused } = z.object({ paused: z.boolean() }).parse(req.body);
+
+    await withPlatform(async (q) => {
+      await q.exec(
+        `INSERT INTO platform_settings (key, value, updated_by, updated_at)
+         VALUES ('signups_paused', $1::jsonb, $2, now())
+         ON CONFLICT (key) DO UPDATE SET value = $1::jsonb, updated_by = $2, updated_at = now()`,
+        [JSON.stringify(paused), req.session!.user_id],
+      );
+      await auditAdmin(q, req, 'admin.settings.signups_pause.update', { paused });
+    });
+    invalidateSignupsPauseCache();
+    return { ok: true, paused };
   });
 
   // SMTP. The password is write-only through this API — GET never returns

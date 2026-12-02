@@ -15,7 +15,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit, encryptSecret } from '../lib/auth.js';
 import { HttpError, requireProvisioned } from '../plugins/context.js';
-import { moduleWriteGate } from '../lib/moduleAccess.js';
+import { moduleGate } from '../lib/moduleAccess.js';
 
 const GSC_SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
 const GSC_PROVIDER = 'google_search_console';
@@ -51,7 +51,7 @@ export default async function integrationsRoutes(app: FastifyInstance) {
   app.addHook('preHandler', requireProvisioned);
 
   // ---- connection status (never the credential itself) ---------------------
-  app.get('/integrations/gsc/status', async (req) => {
+  app.get('/integrations/gsc/status', { preHandler: moduleGate('scaleseo', false) }, async (req) => {
     req.requireRole('viewer');
     return req.db(async (q) => {
       const row = await q.one<{
@@ -74,7 +74,7 @@ export default async function integrationsRoutes(app: FastifyInstance) {
   // ---- start the OAuth dance -------------------------------------------------
   // A real browser navigation (the Settings button does window.location, not
   // fetch), so the response here is a redirect, not JSON.
-  app.get('/integrations/gsc/oauth/start', async (req, reply) => {
+  app.get('/integrations/gsc/oauth/start', { preHandler: moduleGate('scaleseo', false) }, async (req, reply) => {
     req.requireRole('admin');
     if (!process.env.GOOGLE_CLIENT_ID) {
       return reply.redirect(`${APP_BASE_URL}/settings?gsc=error&reason=not_configured`);
@@ -228,7 +228,7 @@ export default async function integrationsRoutes(app: FastifyInstance) {
   });
 
   // ---- disconnect -------------------------------------------------------
-  app.post('/integrations/gsc/disconnect', { preHandler: moduleWriteGate('scaleseo') }, async (req) => {
+  app.post('/integrations/gsc/disconnect', { preHandler: moduleGate('scaleseo', false) }, async (req) => {
     req.requireRole('admin');
     const sess = req.requireAuth();
 

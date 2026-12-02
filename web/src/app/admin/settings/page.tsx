@@ -70,6 +70,64 @@ function PaymentGateCard() {
   );
 }
 
+interface SignupsPauseStatus {
+  paused: boolean;
+}
+
+function SignupsPauseCard() {
+  const { data, isLoading } = useApi<SignupsPauseStatus>('/admin/settings/signups-pause');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [localPaused, setLocalPaused] = useState<boolean | null>(null);
+
+  const paused = localPaused ?? data?.paused ?? false;
+
+  async function toggle(next: boolean) {
+    setSaving(true);
+    setError(null);
+    setLocalPaused(next);
+    try {
+      await apiFetch('/admin/settings/signups-pause', { method: 'PATCH', body: JSON.stringify({ paused: next }) });
+    } catch (err) {
+      setLocalPaused(!next);
+      setError(err instanceof ApiError ? err.message : 'Could not save.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <h2 className="font-display font-bold tracking-tight">New signups</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        While paused, POST /auth/register and POST /orgs refuse to create new accounts or businesses — existing
+        users, orgs, and sessions are unaffected. Use this as an emergency stop, not a long-term setting.
+      </p>
+
+      {isLoading ? (
+        <p className="mt-4 text-sm text-muted-foreground">Loading…</p>
+      ) : (
+        <label className="mt-4 flex items-center justify-between rounded-lg border border-border px-4 py-3">
+          <span>
+            <span className="text-sm font-medium">{paused ? 'Signups are paused' : 'Signups are open'}</span>
+            <span className="block text-xs text-muted-foreground">
+              {paused ? 'No new accounts or businesses can be created.' : 'Anyone can register and create a business.'}
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={paused}
+            disabled={saving}
+            onChange={(e) => toggle(e.target.checked)}
+            className="h-6 w-6 rounded border-border accent-[hsl(var(--primary))]"
+          />
+        </label>
+      )}
+      {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
+    </Card>
+  );
+}
+
 interface SmtpStatus {
   host: string | null;
   port: number;
@@ -225,6 +283,7 @@ export default function AdminSettingsPage() {
       <PageHeader eyebrow="Staff only" title="Platform Settings" subtitle="Operational toggles and the transactional email configuration." />
       <div className="grid gap-4 lg:grid-cols-2">
         <PaymentGateCard />
+        <SignupsPauseCard />
         <SmtpCard />
       </div>
     </div>

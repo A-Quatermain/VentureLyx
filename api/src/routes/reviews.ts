@@ -10,7 +10,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../lib/auth.js';
 import { HttpError, requireProvisioned } from '../plugins/context.js';
-import { moduleWriteGate } from '../lib/moduleAccess.js';
+import { moduleGate } from '../lib/moduleAccess.js';
 
 const REVIEW_FIELDS = `id, source, author_name, rating, body, reviewed_at,
   response_body, response_status, responded_at`;
@@ -27,10 +27,11 @@ export default async function reviewsRoutes(app: FastifyInstance) {
   // A pre-payment org is locked out entirely, reads included — see
   // plugins/context.ts's requireProvisioned. Every route below is also
   // Reviews-scoped; this file's registration is the module boundary for
-  // that separate, narrower concern. Reads pass through moduleWriteGate
-  // untouched — only POST/PATCH/DELETE can be turned off.
+  // that separate, narrower concern. moduleGate now blocks reads too —
+  // an org with reviews missing/false from organizations.modules can't
+  // see this file's data at all, not just write to it.
   app.addHook('preHandler', requireProvisioned);
-  app.addHook('preHandler', moduleWriteGate('reviews'));
+  app.addHook('preHandler', moduleGate('reviews', false));
 
   app.get('/reviews', async (req) => {
     req.requireRole('viewer');

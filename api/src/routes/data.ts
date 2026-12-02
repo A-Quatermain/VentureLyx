@@ -10,17 +10,18 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../lib/auth.js';
 import { HttpError, requireProvisioned } from '../plugins/context.js';
-import { moduleWriteGate } from '../lib/moduleAccess.js';
+import { moduleGate } from '../lib/moduleAccess.js';
 import { slugify } from '../lib/slug.js';
 import { computeGrowthScore } from '../lib/growthScore.js';
 
 // This file mixes two modules (plus Command Center, which is never gated)
 // under one router, so the module boundary is per-route here, not a
-// plugin-wide hook like operate.ts/grow.ts/reviews.ts: only the /seo/*
-// writes below get { preHandler: SCALESEO_WRITE }. The /command/* and
-// /operate/leads|schedule|money routes are GET-only today regardless, so
-// there's nothing currently to gate on them even if they were Operate's.
-const SCALESEO_WRITE = { preHandler: moduleWriteGate('scaleseo') };
+// plugin-wide hook like operate.ts/grow.ts/reviews.ts: every /seo/* route
+// (reads included — moduleGate blocks GETs now, not just writes) gets
+// { preHandler: SCALESEO_GATE }, and the /operate/leads|schedule|money
+// reads get OPERATE_GATE. /command/* stays ungated.
+const SCALESEO_GATE = { preHandler: moduleGate('scaleseo', false) };
+const OPERATE_GATE = { preHandler: moduleGate('operate', false) };
 
 // ---- ScaleSEO: competitor domain validation ------------------------------
 // docs/specs/scaleseo-competitors.md §1 — manual entry only, v1. Strips a
@@ -362,7 +363,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: sites --------------------------------------------------
-  app.get('/seo/sites', async (req) => {
+  app.get('/seo/sites', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     return req.db((q) =>
       q.rows(
@@ -397,7 +398,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: single site config (crawler settings, not health) ------
-  app.get('/seo/sites/:siteId', async (req) => {
+  app.get('/seo/sites/:siteId', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
     return req.db(async (q) => {
@@ -427,7 +428,7 @@ export default async function dataRoutes(app: FastifyInstance) {
     in_health_score: z.boolean().default(true),
   });
 
-  app.post('/seo/sites', SCALESEO_WRITE, async (req, reply) => {
+  app.post('/seo/sites', SCALESEO_GATE, async (req, reply) => {
     req.requireRole('admin');
     const sess = req.requireAuth();
     const body = seoSiteCreateInput.parse(req.body);
@@ -505,7 +506,7 @@ export default async function dataRoutes(app: FastifyInstance) {
     in_health_score: z.boolean().optional(),
   });
 
-  app.patch('/seo/sites/:siteId', SCALESEO_WRITE, async (req) => {
+  app.patch('/seo/sites/:siteId', SCALESEO_GATE, async (req) => {
     req.requireRole('admin');
     const sess = req.requireAuth();
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
@@ -562,7 +563,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   // actual cleanup; this route's own job is confirming to the caller what
   // that cascade is about to take, which the frontend shows before the user
   // ever gets here.
-  app.delete('/seo/sites/:siteId', SCALESEO_WRITE, async (req, reply) => {
+  app.delete('/seo/sites/:siteId', SCALESEO_GATE, async (req, reply) => {
     req.requireRole('admin');
     const sess = req.requireAuth();
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
@@ -591,7 +592,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: health detail -----------------------------------------
-  app.get('/seo/health/:siteId', async (req) => {
+  app.get('/seo/health/:siteId', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
 
@@ -630,7 +631,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: pages --------------------------------------------------
-  app.get('/seo/pages/:siteId', async (req) => {
+  app.get('/seo/pages/:siteId', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
 
@@ -649,7 +650,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: local rankings ----------------------------------------
-  app.get('/seo/rankings', async (req) => {
+  app.get('/seo/rankings', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     return req.db((q) =>
       q.rows(
@@ -661,7 +662,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: queue a crawl -----------------------------------------
-  app.post('/seo/crawl/:siteId', SCALESEO_WRITE, async (req) => {
+  app.post('/seo/crawl/:siteId', SCALESEO_GATE, async (req) => {
     req.requireRole('manager');
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
 
@@ -691,7 +692,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   // All tracked keywords for the site, not just seo_rank_current's ranked
   // subset — a keyword can be tracked before it's ever been checked, and
   // that's a real state ("—" for position), not one to hide.
-  app.get('/seo/keywords/:siteId', async (req) => {
+  app.get('/seo/keywords/:siteId', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
     return req.db((q) =>
@@ -722,7 +723,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   // missing in the same area — a location missing several services is the
   // more urgent pattern to act on, which is also how the top gaps get
   // chosen for the signals workers/seo/coverage.py writes.
-  app.get('/seo/coverage-gaps', async (req) => {
+  app.get('/seo/coverage-gaps', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     return req.db((q) =>
       q.rows(
@@ -751,7 +752,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   // this deliberately returns an empty/disconnected shape rather than
   // anything resembling ranking numbers — the frontend's job is to show a
   // connect prompt, never to fill the gap with plausible-looking numbers.
-  app.get('/seo/gsc-queries/:siteId', async (req) => {
+  app.get('/seo/gsc-queries/:siteId', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
     const { sort } = z.object({ sort: z.enum(['impressions', 'position']).default('impressions') })
@@ -799,7 +800,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   //     a ranking or a guarantee of placement — the UI must say so wherever
   //     this is rendered. An empty array means no check has run yet, not
   //     "not mentioned anywhere."
-  app.get('/seo/ai-visibility/:siteId', async (req) => {
+  app.get('/seo/ai-visibility/:siteId', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
 
@@ -826,7 +827,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: competitors -----------------------------------------------
-  app.get('/seo/competitors/:siteId', async (req) => {
+  app.get('/seo/competitors/:siteId', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
     return req.db((q) =>
@@ -847,7 +848,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: add a tracked competitor (manual entry, max 3/site) -------
-  app.post('/seo/competitors/:siteId', SCALESEO_WRITE, async (req, reply) => {
+  app.post('/seo/competitors/:siteId', SCALESEO_GATE, async (req, reply) => {
     req.requireRole('manager');
     const sess = req.requireAuth();
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
@@ -916,7 +917,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: remove a tracked competitor --------------------------------
-  app.delete('/seo/competitors/:competitorId', SCALESEO_WRITE, async (req, reply) => {
+  app.delete('/seo/competitors/:competitorId', SCALESEO_GATE, async (req, reply) => {
     req.requireRole('manager');
     const sess = req.requireAuth();
     const { competitorId } = z.object({ competitorId: z.string().uuid() }).parse(req.params);
@@ -938,7 +939,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: manual "Re-scan" ------------------------------------------
-  app.post('/seo/competitors/:competitorId/rescan', SCALESEO_WRITE, async (req) => {
+  app.post('/seo/competitors/:competitorId/rescan', SCALESEO_GATE, async (req) => {
     req.requireRole('manager');
     const { competitorId } = z.object({ competitorId: z.string().uuid() }).parse(req.params);
 
@@ -970,7 +971,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   // each tracked competitor's latest seo_competitor_crawls row, and the
   // gap computation itself (diff() for sub-scores, topicGaps()/schema sets
   // for content/technical — both directions, per the spec).
-  app.get('/seo/competitors/:siteId/comparison', async (req) => {
+  app.get('/seo/competitors/:siteId/comparison', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
 
@@ -1092,7 +1093,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- ScaleSEO: crawl history ----------------------------------------------
-  app.get('/seo/crawl-history/:siteId', async (req) => {
+  app.get('/seo/crawl-history/:siteId', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     const { siteId } = z.object({ siteId: z.string().uuid() }).parse(req.params);
     return req.db((q) =>
@@ -1121,7 +1122,7 @@ export default async function dataRoutes(app: FastifyInstance) {
     generated_by: z.string().nullable().optional(),
   });
 
-  app.get('/seo/content-pages', async (req) => {
+  app.get('/seo/content-pages', SCALESEO_GATE, async (req) => {
     req.requireRole('viewer');
     return req.db((q) =>
       q.rows(
@@ -1134,7 +1135,7 @@ export default async function dataRoutes(app: FastifyInstance) {
     );
   });
 
-  app.post('/seo/content-pages', SCALESEO_WRITE, async (req) => {
+  app.post('/seo/content-pages', SCALESEO_GATE, async (req) => {
     req.requireRole('staff');
     const body = contentPageInput.parse(req.body);
     return req.db((q) =>
@@ -1169,7 +1170,7 @@ export default async function dataRoutes(app: FastifyInstance) {
     sort: z.enum(['attention', 'recent']).default('attention'),
   });
 
-  app.get('/operate/leads', async (req) => {
+  app.get('/operate/leads', OPERATE_GATE, async (req) => {
     req.requireRole('viewer');
     const { tag, sort } = leadsQuery.parse(req.query);
     const order = sort === 'recent'
@@ -1213,7 +1214,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   // sidebar; work_orders has no other list endpoint today (only the
   // today/week counts in /command/summary), so this is additive, not a
   // replacement for anything.
-  app.get('/operate/schedule', async (req) => {
+  app.get('/operate/schedule', OPERATE_GATE, async (req) => {
     req.requireRole('viewer');
     return req.db((q) =>
       q.rows<{ id: string; title: string; status: string; scheduled_start: string | null; display_name: string }>(
@@ -1229,7 +1230,7 @@ export default async function dataRoutes(app: FastifyInstance) {
   });
 
   // ---- Operate: money ---------------------------------------------------
-  app.get('/operate/money', async (req) => {
+  app.get('/operate/money', OPERATE_GATE, async (req) => {
     req.requireRole('viewer');
     return req.db(async (q) => ({
       overdue: await q.rows(

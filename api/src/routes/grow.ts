@@ -17,7 +17,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit, decryptSecret, encryptSecret } from '../lib/auth.js';
-import { moduleWriteGate } from '../lib/moduleAccess.js';
+import { moduleGate } from '../lib/moduleAccess.js';
 import {
   CAP_MESSAGE, logAiUsage, resolveAIContext, staticEvents, streamAI, streamEventsToSSE,
 } from '../lib/ai.js';
@@ -585,13 +585,13 @@ export default async function growRoutes(app: FastifyInstance) {
   // A pre-payment org is locked out entirely, reads included — see
   // plugins/context.ts's requireProvisioned. Every route below is also
   // Grow-scoped; this file's registration is the module boundary for that
-  // separate, narrower concern. Reads pass through moduleWriteGate
-  // untouched (it no-ops on GET/HEAD) — only POST/PATCH/DELETE can be
-  // turned off. Deliberately covers the real-send worker's own entry
-  // points too (test-send, enroll) — a disabled Grow module must not be
-  // able to queue or send mail.
+  // separate, narrower concern. moduleGate now blocks reads too — an org
+  // with grow missing/false can't see this file's data at all.
+  // Deliberately covers the real-send worker's own entry points too
+  // (test-send, enroll) — a disabled Grow module must not be able to
+  // queue or send mail.
   app.addHook('preHandler', requireProvisioned);
-  app.addHook('preHandler', moduleWriteGate('grow'));
+  app.addHook('preHandler', moduleGate('grow', false));
 
   // ---- Campaigns ------------------------------------------------------------
 
@@ -1165,7 +1165,7 @@ export default async function growRoutes(app: FastifyInstance) {
   // rather than a generic template. Returns steps ready to drop into the
   // editor; nothing is saved until the owner hits the existing "Save
   // changes" on PATCH .../steps, same as a hand-written draft.
-  app.post('/grow/campaigns/:id/sequence/generate', async (req) => {
+  app.post('/grow/campaigns/:id/sequence/generate', { preHandler: moduleGate('ai_team', false) }, async (req) => {
     req.requireRole('staff');
     const orgId = req.ctx.orgId!;
     const feature = 'sequence_writing' as const;
@@ -1268,7 +1268,7 @@ export default async function growRoutes(app: FastifyInstance) {
   // validate until it's already been shown to the user. The frontend
   // re-checks the merge-field/unsubscribe-token rules on the accumulated
   // result before "Apply" is allowed to splice it in.
-  app.post('/grow/sequence/assist/stream', async (req, reply) => {
+  app.post('/grow/sequence/assist/stream', { preHandler: moduleGate('ai_team', false) }, async (req, reply) => {
     req.requireRole('staff');
     const orgId = req.ctx.orgId!;
     const feature = 'sequence_writing' as const;

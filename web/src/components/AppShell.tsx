@@ -74,10 +74,14 @@ function NavLink({
 }
 
 function SidebarNav({ pathname, orgModules }: { pathname: string; orgModules: Record<string, boolean> }) {
-  // Missing key defaults to enabled — only an explicit false disables.
-  // Same rule as api/src/lib/moduleAccess.ts and every module layout.tsx,
-  // kept in sync by hand (no shared import path between the two apps).
-  const isOff = (moduleKey: string | null) => moduleKey !== null && orgModules[moduleKey] === false;
+  // Missing key defaults to DISABLED now — only an explicit true unlocks
+  // it. Same rule as api/src/lib/moduleAccess.ts's moduleGate and every
+  // module layout.tsx, kept in sync by hand (no shared import path
+  // between the two apps). ai_team isn't in MODULES/NAV_BOTTOM's own
+  // moduleKey check here beyond its own nav entry — the dual ai_team +
+  // host-module gate lives in ai-team/page.tsx, which is the one place
+  // that actually renders per-assistant lock state.
+  const isOff = (moduleKey: string | null) => moduleKey !== null && orgModules[moduleKey] !== true;
 
   return (
     <>

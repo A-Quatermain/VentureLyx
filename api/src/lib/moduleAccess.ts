@@ -2,47 +2,50 @@
  * Venturelyx :: module access enforcement.
  *
  * organizations.modules (db/migrations/001_platform_core.sql) existed and
- * was returned by /auth/me, but nothing read or wrote it until the admin
- * console's per-org toggle (routes/admin.ts) — so it recorded intent with
- * no enforcement anywhere. This is the enforcement half.
+ * was returned by /auth/me, but for a long time nothing read or wrote it
+ * except the admin console's per-org toggle (routes/admin.ts) — so it
+ * recorded intent with no enforcement anywhere. This is the enforcement
+ * half.
  *
- * Rules, per the brief:
- *   - Reads of existing data stay allowed on a disabled module. Never hide
- *     or destroy a client's data over an entitlement toggle — only new
- *     writes are blocked. moduleWriteGate() only ever inspects
- *     request.method, and only ever blocks the non-GET/HEAD ones.
- *   - Missing key defaults to ENABLED, not disabled, for every module
- *     that predates this rule — organizations.modules defaults to
- *     '{}'::jsonb for every org, and if an absent key meant "disabled,"
- *     shipping this would have locked every existing organization out of
- *     every module the moment it deployed. Only an explicit `false`
- *     disables anything, for those modules.
- *   - A module added AFTER this rule existed (LeadSource is the first)
- *     can instead default to DISABLED — nothing predates it, so there's
- *     no installed base to accidentally lock out, and "opt-in, admin
- *     grants per org" is the actual intended behavior from day one.
- *     moduleWriteGate()'s second argument controls which default a given
- *     module key gets; every existing call site omits it and keeps the
- *     original missing-key-means-enabled behavior unchanged.
+ * Rules, current as of the billable-modules default flip:
+ *   - moduleGate() gates EVERY method, reads included. There is no
+ *     "read-only while locked" carve-out any more: a disabled module (the
+ *     default for every key in BILLABLE_MODULES, see
+ *     lib/billingEntitlements.ts) means the org cannot see or touch that
+ *     module's data at all until it's granted — by an active Stripe
+ *     subscription (the webhook writes the key explicitly true) or an
+ *     admin grant (routes/admin.ts's per-org/bulk toggle). That is a
+ *     deliberate reversal of this file's original "missing key = enabled"
+ *     rule, which existed only because every pre-existing org needed an
+ *     explicit backfill first — see db/migrations and the chat response
+ *     this flip shipped with for the backfill that made it safe.
+ *   - A caller passes defaultEnabled explicitly at every call site rather
+ *     than relying on the parameter's own default, specifically so a
+ *     reviewer never has to go check what "missing" means for a given
+ *     module — it's always written at the point of use.
  *   - Command Center is never gated — it isn't one of the toggleable
  *     modules and has no route file of its own to attach this to; the
- *     /command/* routes in data.ts simply never call this.
+ *     /command/* routes in data.ts simply never call this. Same for the
+ *     two Command Center AI features (growth-strategist,
+ *     metric-explanation) in routes/ai.ts.
  */
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { HttpError } from '../plugins/context.js';
 
-const WRITE_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
-
 /**
  * A Fastify preHandler. Attach to a whole route file with
- * `app.addHook('preHandler', moduleWriteGate('operate'))` when every route
- * in that file belongs to one module (operate.ts, grow.ts, reviews.ts), or
- * to a single route's options (`{ preHandler: moduleWriteGate('scaleseo') }`)
- * when a file mixes modules (data.ts, ai.ts, settings.ts, integrations.ts).
+ * `app.addHook('preHandler', moduleGate('operate', false))` when every
+ * route in that file belongs to one module (operate.ts, grow.ts,
+ * reviews.ts), or to a single route's options (`{ preHandler:
+ * moduleGate('scaleseo', false) }`) when a file mixes modules (data.ts,
+ * ai.ts, settings.ts, integrations.ts). A route can carry more than one —
+ * e.g. an AI-drafting route under ScaleSEO needs both
+ * `moduleGate('scaleseo', false)` (the feature it drafts into) and
+ * `moduleGate('ai_team', false)` (the AI layer itself, sold and gated
+ * separately) — Fastify accepts `preHandler: [gate1, gate2]`.
  */
-export function moduleWriteGate(moduleKey: string, defaultEnabled = true) {
+export function moduleGate(moduleKey: string, defaultEnabled: boolean) {
   return async (req: FastifyRequest, _reply: FastifyReply): Promise<void> => {
-    if (!WRITE_METHODS.has(req.method)) return;
     if (!req.ctx.orgId) return; // no org context yet — the route's own requireAuth/requireRole handles this
 
     const row = await req.db((q) =>
@@ -64,13 +67,10 @@ export function moduleWriteGate(moduleKey: string, defaultEnabled = true) {
   };
 }
 
-/** Same default-aware check as moduleWriteGate, for a read route or any
- *  non-HTTP call site that needs a plain boolean rather than a preHandler
- *  (LeadSource gates reads too, not just writes — see routes/leadsource.ts's
- *  own header for why: nothing predates this module, so there's no
- *  "protect existing data" reason to let a disabled org keep reading). */
+/** Same default-aware check as moduleGate, for a non-HTTP call site that
+ *  needs a plain boolean rather than a preHandler. */
 export function isModuleEnabled(
-  modules: Record<string, boolean> | null | undefined, moduleKey: string, defaultEnabled = true,
+  modules: Record<string, boolean> | null | undefined, moduleKey: string, defaultEnabled: boolean,
 ): boolean {
   const value = modules?.[moduleKey];
   return value === undefined ? defaultEnabled : value;

@@ -15,10 +15,10 @@ import { Card } from '@/components/ui/Card';
 const AI_SETTINGS_KEY = '/settings/ai';
 
 // Only the modules that actually have an organizations.modules toggle today
-// (same keys lib/moduleAccess.ts enforces on writes) map here. 'Command
-// Center' and 'Build' have no such key — Command Center is never gated by
-// design, and Build doesn't exist yet (business_blueprint stays "coming
-// soon" on its own, regardless of this map).
+// (same keys lib/moduleAccess.ts enforces) map here. 'Command Center' and
+// 'Build' have no such key — Command Center is never gated by design, and
+// Build doesn't exist yet (business_blueprint stays "coming soon" on its
+// own, regardless of this map).
 const MODULE_TOGGLE_KEY: Record<string, string> = {
   ScaleSEO: 'scaleseo',
   Reviews: 'reviews',
@@ -26,10 +26,15 @@ const MODULE_TOGGLE_KEY: Record<string, string> = {
   Operate: 'operate',
 };
 
-// Absent key means enabled — same rule lib/moduleAccess.ts enforces.
+// Missing key means DISABLED now — same rule lib/moduleAccess.ts's
+// moduleGate enforces. Every assistant below Command Center is also
+// gated on ai_team itself (api/src/routes/ai.ts and grow.ts attach both
+// preHandlers to these routes) — the AI layer is sold and toggled
+// separately from the feature it drafts into, so both have to be true.
 function isModuleOn(modules: Record<string, boolean> | null | undefined, moduleName: string): boolean {
   const key = MODULE_TOGGLE_KEY[moduleName];
-  return !key || modules?.[key] !== false;
+  if (!key) return true; // Command Center — never gated
+  return modules?.[key] === true && modules?.ai_team === true;
 }
 
 // Which declared features actually stream a real completion today (grepped

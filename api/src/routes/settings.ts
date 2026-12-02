@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { audit, encryptSecret } from '../lib/auth.js';
 import { estimateCost, KNOWN_MODELS } from '../lib/ai.js';
 import { HttpError } from '../plugins/context.js';
-import { moduleWriteGate } from '../lib/moduleAccess.js';
+import { moduleGate } from '../lib/moduleAccess.js';
 import { hashIntakeKey } from './operateIntake.js';
 
 const businessProfileInput = z.object({
@@ -108,7 +108,7 @@ export default async function settingsRoutes(app: FastifyInstance) {
   // routes/grow.ts). One row per org; a fresh org just reads back nulls
   // and an empty product list rather than a 404, same as the business
   // profile above.
-  app.get('/grow/sender-profile', async (req) => {
+  app.get('/grow/sender-profile', { preHandler: moduleGate('grow', false) }, async (req) => {
     req.requireRole('viewer');
     return req.db(async (q) => {
       const row = await q.one<{
@@ -130,7 +130,7 @@ export default async function settingsRoutes(app: FastifyInstance) {
     });
   });
 
-  app.put('/grow/sender-profile', { preHandler: moduleWriteGate('grow') }, async (req) => {
+  app.put('/grow/sender-profile', { preHandler: moduleGate('grow', false) }, async (req) => {
     req.requireRole('admin');
     const sess = req.requireAuth();
     const body = growSenderProfileInput.parse(req.body);

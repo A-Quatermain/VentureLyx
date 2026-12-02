@@ -1,14 +1,10 @@
 /**
  * Venturelyx :: LeadSource — Florida Sunbiz public-filing leads.
  *
- * Reads are gated here too, not just writes — unlike every other module
- * (moduleAccess.ts's own header explains why "missing key = enabled" is
- * safe for those: an installed base predates the gate). Nothing predates
- * LeadSource; it ships default-disabled, so there's no "protect existing
- * access" reason to let a disabled org keep reading leads it was never
- * granted. requireLeadSourceEnabled() below is this file's own gate,
- * checked explicitly rather than relying on moduleWriteGate (which only
- * ever inspects write methods).
+ * Reads are gated here too, not just writes — same rule moduleGate()
+ * (lib/moduleAccess.ts) now applies to every billable module.
+ * requireLeadSourceEnabled() below is this file's own inline gate rather
+ * than a shared preHandler, called explicitly at the top of each route.
  *
  * Every route reads from leadsource_lead_detail (040_leadsource.sql), a
  * security_invoker view — never leadsource_raw_records directly, which

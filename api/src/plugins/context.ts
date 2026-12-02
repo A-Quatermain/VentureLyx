@@ -82,19 +82,40 @@ export async function isPaymentGateEnabled(): Promise<boolean> {
   return enabled;
 }
 
+// Same shape as the payment gate above, for platform_settings.signups_paused
+// (db/migrations/047_signups_pause_toggle.sql) — the emergency stop on new
+// account/org creation, checked by POST /auth/register and POST /orgs.
+let signupsPauseCache: { paused: boolean; expiresAt: number } | null = null;
+
+/** Called by PATCH /admin/settings/signups-pause so a toggle takes effect
+ *  on the very next request, not after the cache TTL. */
+export function invalidateSignupsPauseCache(): void {
+  signupsPauseCache = null;
+}
+
+export async function isSignupsPaused(): Promise<boolean> {
+  if (signupsPauseCache && signupsPauseCache.expiresAt > Date.now()) return signupsPauseCache.paused;
+  const row = await withPlatform((q) =>
+    q.one<{ value: boolean }>(`SELECT value FROM platform_settings WHERE key = 'signups_paused'`),
+  );
+  // Missing row defaults to NOT paused — this flag only ever exists once
+  // someone has deliberately inserted it (the migration above does that).
+  const paused = row?.value ?? false;
+  signupsPauseCache = { paused, expiresAt: Date.now() + GATE_CACHE_TTL_MS };
+  return paused;
+}
+
 /**
  * The pre-payment lockout: attach via `app.addHook('preHandler',
  * requireProvisioned)` at the top of a business-tool route file (same
- * attachment point moduleWriteGate already uses in operate.ts/grow.ts/
+ * attachment point moduleGate already uses in operate.ts/grow.ts/
  * reviews.ts) — data.ts, operate.ts, grow.ts, reviews.ts, ai.ts,
  * locations.ts, integrations.ts. Deliberately NOT attached to auth.ts,
  * billing.ts, settings.ts, or setup.ts (the onboarding checklist IS the
  * "authenticated onboarding area" the brief says to keep reachable) — a
  * pre-payment org still needs to sign in, see its billing/settings page,
- * and pay. Unlike moduleWriteGate, this blocks reads too: there is no
- * existing customer data to protect reads for on an org that has never
- * paid, so "read-only while locked" doesn't apply here the way it does to
- * a toggled-off module on an established customer.
+ * and pay. Like moduleGate, this blocks reads too: there is no existing
+ * customer data to protect reads for on an org that has never paid.
  */
 export async function requireProvisioned(req: FastifyRequest, _reply: FastifyReply): Promise<void> {
   if (req.ctx.isStaff || !req.ctx.orgId) return;

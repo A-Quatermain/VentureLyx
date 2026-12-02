@@ -14,7 +14,7 @@ import {
   newTotpSecret, makeTotp, verifyPassword, verifyTotp, hashPassword, sessionCookieOptions,
 } from '../lib/auth.js';
 import { slugify } from '../lib/slug.js';
-import { HttpError } from '../plugins/context.js';
+import { HttpError, isSignupsPaused } from '../plugins/context.js';
 import { sendEmail } from '../lib/email.js';
 import { passwordResetEmail, emailVerificationEmail, orgInviteEmail } from '../lib/emailTemplates.js';
 
@@ -146,6 +146,9 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post('/auth/register', {
     config: { rateLimit: { max: 10, timeWindow: '5 minutes' } },
   }, async (req, reply) => {
+    if (await isSignupsPaused()) {
+      throw new HttpError(403, "We're not taking new signups right now — check back soon.", 'signups_paused');
+    }
     const body = z.object({
       email: z.string().email(),
       password: z.string().min(12, 'Use at least 12 characters').max(200),
@@ -200,6 +203,9 @@ export default async function authRoutes(app: FastifyInstance) {
   // already have a business."
   app.post('/orgs', async (req) => {
     const sess = req.requireAuth();
+    if (await isSignupsPaused()) {
+      throw new HttpError(403, "We're not taking new signups right now — check back soon.", 'signups_paused');
+    }
     const body = z.object({
       name: z.string().trim().min(1).max(200),
       website_url: z.string().trim().url().nullable().optional(),

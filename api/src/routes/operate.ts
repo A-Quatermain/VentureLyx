@@ -14,7 +14,7 @@ import { audit } from '../lib/auth.js';
 import { syncMarketTargets } from '../lib/marketTargets.js';
 import { slugify } from '../lib/slug.js';
 import { HttpError, requireProvisioned } from '../plugins/context.js';
-import { moduleWriteGate } from '../lib/moduleAccess.js';
+import { moduleGate } from '../lib/moduleAccess.js';
 import { ingestFile } from '../lib/growContactImportXlsx.js';
 import { logTimeline } from '../lib/timeline.js';
 import { getOrCreateDefaultPipeline, type PipelineStage as PipelineStageRow } from '../lib/growPromote.js';
@@ -379,11 +379,11 @@ export default async function operateRoutes(app: FastifyInstance) {
   // A pre-payment org (never-paid prospect) is locked out entirely, reads
   // included — see plugins/context.ts's requireProvisioned. Every route
   // below is also Operate-scoped; this file's registration is the module
-  // boundary for that separate, narrower concern. Reads pass through
-  // moduleWriteGate untouched (it no-ops on GET/HEAD) — only POST/PATCH/
-  // DELETE can be turned off by an entitlement toggle.
+  // boundary for that separate, narrower concern. moduleGate now blocks
+  // reads too — an org with operate missing/false can't see this file's
+  // data at all.
   app.addHook('preHandler', requireProvisioned);
-  app.addHook('preHandler', moduleWriteGate('operate'));
+  app.addHook('preHandler', moduleGate('operate', false));
 
   // ---- Customers (parties) -------------------------------------------------
   // GET /parties returns lifetime value and open balance computed straight

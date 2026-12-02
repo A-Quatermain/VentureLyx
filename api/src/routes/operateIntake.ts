@@ -34,6 +34,7 @@ import { findOrCreateParty, getOrCreateDefaultPipeline } from '../lib/growPromot
 import { logTimeline } from '../lib/timeline.js';
 import { HttpError } from '../plugins/context.js';
 import { checkRateLimit } from '../lib/redis.js';
+import { isModuleEnabled } from '../lib/moduleAccess.js';
 
 export const hashIntakeKey = (key: string) => createHash('sha256').update(key).digest('hex');
 
@@ -84,6 +85,18 @@ export default async function operateIntakeRoutes(app: FastifyInstance) {
 
     const body = intakeInput.parse(req.body);
     const orgId = keyRow.org_id;
+
+    // This route runs entirely on the bearer-key path (see the file
+    // header) — never through contextPlugin's requireAuth/moduleGate, so
+    // the operate check has to happen here. An org whose Operate module
+    // got turned off keeps its intake key but the key stops accepting
+    // leads, same as every other Operate surface.
+    const org = await withPlatform((q) =>
+      q.one<{ modules: Record<string, boolean> | null }>(`SELECT modules FROM organizations WHERE id = $1`, [orgId]),
+    );
+    if (!isModuleEnabled(org?.modules, 'operate', false)) {
+      throw new HttpError(403, 'The operate module is turned off for this business.', 'module_disabled');
+    }
 
     const result = await withTenant({ orgId, userId: null, isStaff: false }, async (q) => {
       await q.exec(`UPDATE operate_intake_keys SET last_used_at = now() WHERE id = $1`, [keyRow.id]);
