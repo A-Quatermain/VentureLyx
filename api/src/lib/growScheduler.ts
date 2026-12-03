@@ -303,7 +303,13 @@ interface DueEnrollment {
  *  contact can unsubscribe or bounce after being enrolled, and this is the
  *  query that decides who actually gets queued today), and holds a gated
  *  enrollment until whatever it's gated on has gone quiet (completed,
- *  bounced, or failed — see growEnroll.ts for how gating is assigned). */
+ *  bounced, unsubscribed, failed, or removed — see growEnroll.ts for how
+ *  gating is assigned). 'unsubscribed' was missing from this list until a
+ *  live campaign showed the actual failure mode: a rank-1 contact who
+ *  unsubscribes is exactly as "gone quiet" as one who bounces or
+ *  completes, but every rank-2 contact gated on them was stuck waiting
+ *  forever — the gate can never release on its own once the only
+ *  qualifying states are the other four. */
 async function dueEnrollments(q: Querier, campaign: GrowCampaign, limit: number): Promise<DueEnrollment[]> {
   return q.rows<DueEnrollment>(
     `SELECT e.id AS enrollment_id, e.current_step, e.contact_id,
@@ -321,7 +327,7 @@ async function dueEnrollments(q: Querier, campaign: GrowCampaign, limit: number)
                SELECT 1 FROM grow_enrollments g
                 WHERE g.contact_id = e.gated_on_contact_id
                   AND g.campaign_id = e.campaign_id
-                  AND g.state IN ('completed','bounced','failed','removed')))
+                  AND g.state IN ('completed','bounced','unsubscribed','failed','removed')))
       ORDER BY e.priority, e.next_eligible_at
       LIMIT $2`,
     [campaign.id, limit],
