@@ -1,6 +1,6 @@
 'use client';
 
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { mutate } from 'swr';
 import { useApi } from '@/lib/useApi';
@@ -30,10 +30,32 @@ function fmt(d: string): string {
 
 export default function AdminOrganizationDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const key = `/admin/organizations/${id}`;
   const { data: org, isLoading, error } = useApi<AdminOrganizationDetail>(key);
   const [saving, setSaving] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [confirmSlug, setConfirmSlug] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteResult, setDeleteResult] = useState<{ row_counts: Record<string, number>; stripe_customer_id: string | null } | null>(null);
+
+  async function deleteOrg() {
+    if (!org) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const result = await apiFetch<{ row_counts: Record<string, number>; stripe_customer_id: string | null }>(
+        `/admin/organizations/${id}/delete`,
+        { method: 'POST', body: JSON.stringify({ confirmSlug }) },
+      );
+      setDeleteResult(result);
+    } catch (err) {
+      setDeleteError(err instanceof ApiError ? err.message : 'Could not delete this organization.');
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   async function toggleModule(moduleKey: string, next: boolean) {
     setSaving(moduleKey);
@@ -62,8 +84,8 @@ export default function AdminOrganizationDetailPage() {
         <Card className="p-6">
           <h2 className="font-display font-bold tracking-tight">Module access</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Manual entitlement for founding clients ahead of Stripe. Doesn&rsquo;t yet gate access anywhere
-            else in the app — this records intent only.
+            Manual entitlement for founding clients ahead of Stripe, or any other admin grant outside the
+            Stripe webhook&rsquo;s own writes. Enforced on every billable-module route, reads included.
           </p>
           {saveError && <p className="mt-3 text-sm text-destructive">{saveError}</p>}
           <div className="mt-4 flex flex-col gap-2">
@@ -120,6 +142,57 @@ export default function AdminOrganizationDetailPage() {
               ))}
             </tbody>
           </table>
+        </Card>
+
+        <Card className="p-6 lg:col-span-2 border-destructive/40">
+          <h2 className="font-display font-bold tracking-tight text-destructive">Delete organization</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Permanently removes this org and everything scoped to it (deals, parties, campaigns, SEO
+            data, sessions — every table with an org_id column). Refused if there&rsquo;s an active or
+            trialing Stripe subscription. Never deletes member user accounts, and never touches Stripe —
+            a Stripe customer on this org is reported below, not removed.
+          </p>
+          {deleteResult ? (
+            <div className="mt-4 rounded-lg border border-border bg-muted p-3 text-sm">
+              <p className="font-medium text-foreground">Deleted.</p>
+              <p className="mt-1 text-muted-foreground">
+                Rows removed: {Object.entries(deleteResult.row_counts).map(([t, n]) => `${t} (${n})`).join(', ') || 'none'}
+              </p>
+              {deleteResult.stripe_customer_id && (
+                <p className="mt-1 text-muted-foreground">
+                  Stripe customer <span className="font-mono">{deleteResult.stripe_customer_id}</span> still exists — delete it in Stripe separately if needed.
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => router.push('/admin/organizations')}
+                className="mt-3 text-sm font-medium text-primary hover:underline"
+              >
+                Back to organizations →
+              </button>
+            </div>
+          ) : (
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
+              <label className="flex flex-1 flex-col gap-1 text-sm text-muted-foreground">
+                Type <span className="font-mono text-foreground">{org.slug}</span> to confirm
+                <input
+                  type="text"
+                  value={confirmSlug}
+                  onChange={(e) => setConfirmSlug(e.target.value)}
+                  className="min-h-[38px] rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-destructive focus:ring-2 focus:ring-destructive/20"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={deleting || confirmSlug !== org.slug}
+                onClick={deleteOrg}
+                className="min-h-[38px] rounded-lg bg-destructive px-4 text-sm font-medium text-destructive-foreground disabled:opacity-50"
+              >
+                {deleting ? 'Deleting…' : 'Delete organization'}
+              </button>
+            </div>
+          )}
+          {deleteError && <p className="mt-2 text-sm text-destructive">{deleteError}</p>}
         </Card>
       </div>
     </div>

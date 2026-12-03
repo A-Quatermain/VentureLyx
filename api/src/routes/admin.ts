@@ -259,6 +259,88 @@ export default async function adminRoutes(app: FastifyInstance) {
     });
   });
 
+  // ---- Delete an organization ------------------------------------------------
+  // Hard delete — relies on every organizations.* FK being ON DELETE
+  // CASCADE (verified against information_schema: every org_id FK across
+  // the schema is CASCADE except audit_log/email_log, which are SET NULL
+  // so history survives with org_id nulled rather than being removed).
+  // Guardrails, per the brief this shipped with:
+  //   - caller must echo the org's own slug back, so a staff member can't
+  //     fat-finger a different org's id into the request
+  //   - refused outright if the org has any active/trialing Stripe
+  //     subscription — cancel it first, this route never touches Stripe
+  //   - the audit entry is written with org_id NULL (auditAdmin's own
+  //     convention) specifically so it is NOT itself cascade-deleted a
+  //     moment later; the org's id/name/slug and every nonzero row count
+  //     removed live in the diff instead
+  //   - never touches the users table — a deleted org's members keep
+  //     their account, just with one fewer membership; the caller is
+  //     told which user ids are now org-less so staff can follow up
+  //   - never touches Stripe — a billing_customers row for this org (if
+  //     any) is reported back, not deleted; that's a separate, explicit
+  //     action against a live Stripe account
+  app.post('/admin/organizations/:id/delete', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const { confirmSlug } = z.object({ confirmSlug: z.string().trim().min(1) }).parse(req.body);
+
+    return withPlatform(async (q) => {
+      const org = await q.one<{ id: string; name: string; slug: string }>(
+        `SELECT id, name, slug FROM organizations WHERE id = $1 AND deleted_at IS NULL`,
+        [id],
+      );
+      if (!org) return reply.callNotFound();
+
+      if (confirmSlug !== org.slug) {
+        throw new HttpError(400, `Confirmation slug didn't match this org's slug ("${org.slug}")`, 'slug_mismatch');
+      }
+
+      const activeSub = await q.one(
+        `SELECT 1 FROM billing_subscriptions WHERE org_id = $1 AND status IN ('active', 'trialing')`,
+        [id],
+      );
+      if (activeSub) {
+        throw new HttpError(
+          409, 'This org has an active or trialing Stripe subscription — cancel it in Stripe first', 'active_subscription',
+        );
+      }
+
+      const stripeCustomer = await q.one<{ stripe_customer_id: string }>(
+        `SELECT stripe_customer_id FROM billing_customers WHERE org_id = $1`, [id],
+      );
+      const members = await q.rows<{ user_id: string }>(`SELECT user_id FROM memberships WHERE org_id = $1`, [id]);
+
+      // Every table with an org_id column, counted before the delete —
+      // same approach as a manual audit, just automatic. table_name comes
+      // from the Postgres catalog, never request input.
+      const tables = await q.rows<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.columns
+          WHERE column_name = 'org_id' AND table_schema = 'public' ORDER BY table_name`,
+      );
+      const rowCounts: Record<string, number> = {};
+      for (const { table_name } of tables) {
+        const countRow = await q.one<{ n: string }>(`SELECT count(*)::text AS n FROM "${table_name}" WHERE org_id = $1`, [id]);
+        const n = Number(countRow!.n);
+        if (n > 0) rowCounts[table_name] = n;
+      }
+
+      await auditAdmin(q, req, 'admin.organization.delete', {
+        org_id: id, org_name: org.name, org_slug: org.slug, row_counts: rowCounts,
+        member_user_ids: members.map((m) => m.user_id), stripe_customer_id: stripeCustomer?.stripe_customer_id ?? null,
+      });
+
+      await q.exec(`DELETE FROM organizations WHERE id = $1`, [id]);
+
+      return {
+        ok: true,
+        deleted_org_id: id,
+        row_counts: rowCounts,
+        orphaned_user_ids: members.map((m) => m.user_id),
+        stripe_customer_id: stripeCustomer?.stripe_customer_id ?? null,
+      };
+    });
+  });
+
   // ---- Email log ------------------------------------------------------------
   const emailLogQuery = z.object({ status: z.enum(['sent', 'failed']).optional() });
 
