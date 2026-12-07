@@ -1,6 +1,6 @@
 # Venturelyx :: Block 1 deployment — data tier
 
-Target: **acxnet07 / 192.168.1.158**. Brings up Postgres 17, Redis, MinIO and
+Target: **acxnet07 / 192.168.1.234**. Brings up Postgres 17, Redis, MinIO and
 applies the schema. No application services yet.
 
 ---
@@ -104,7 +104,7 @@ corrupt backup does not accumulate.
 
 ## 7. MinIO buckets
 
-Console at `http://192.168.1.158:9001`, credentials from `.env`. Create:
+Console at `http://192.168.1.234:9001`, credentials from `.env`. Create:
 
 | Bucket | Contents | Access |
 |---|---|---|

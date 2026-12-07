@@ -1,19 +1,19 @@
 /**
  * Venturelyx :: admin org-delete verification script, same convention as
- * the other test*.ts scripts. Exercises the exact SQL the POST
- * /admin/organizations/:id/delete route runs (api/src/routes/admin.ts),
- * directly against the DB rather than through HTTP — this is deliberate:
- * hitting the route for real would require minting a session for a real
- * staff account, which is exactly the kind of auth-impersonation this
- * script has no business doing. What's new and needs verification here
- * is the SQL/business logic (confirmSlug semantics aren't server-side —
- * that's a UI-only guard — the active-subscription refusal, the dynamic
- * row-count sweep, the cascade actually removing everything, and the
- * audit entry surviving the delete), not requireStaffOrNotFound, which
- * is unchanged and already covered by every other admin route.
+ * the other test*.ts scripts. Calls lib/orgDelete.ts's deleteOrganization()
+ * directly against the DB rather than through HTTP — that's the same
+ * function routes/admin.ts's POST /admin/organizations/:id/delete and
+ * deleteThreeTwentyOneInc.ts both call, so this exercises the real code
+ * path. Only requireStaffOrNotFound (the route's own auth check,
+ * unchanged and already covered by every other admin route) is skipped
+ * — hitting that for real would mean minting a session for a staff
+ * account, which is its own kind of risk this script has no business
+ * taking on.
  */
 import { randomBytes } from 'node:crypto';
 import { withPlatform, shutdown, type Querier } from '../lib/db.js';
+import { deleteOrganization } from '../lib/orgDelete.js';
+import { HttpError } from '../plugins/context.js';
 
 let passed = 0, failed = 0;
 function check(name: string, ok: boolean, detail?: string) {
@@ -29,7 +29,6 @@ async function createOrg(q: Querier, slug: string, name: string): Promise<string
   return org!.id;
 }
 
-// Mirrors the route's own row-sweep: every table with an org_id column.
 async function rowCounts(q: Querier, orgId: string): Promise<Record<string, number>> {
   const tables = await q.rows<{ table_name: string }>(
     `SELECT table_name FROM information_schema.columns
@@ -44,22 +43,18 @@ async function rowCounts(q: Querier, orgId: string): Promise<Record<string, numb
   return counts;
 }
 
-async function hasActiveOrTrialingSub(q: Querier, orgId: string): Promise<boolean> {
-  const row = await q.one(
-    `SELECT 1 FROM billing_subscriptions WHERE org_id = $1 AND status IN ('active', 'trialing')`, [orgId],
-  );
-  return !!row;
-}
+const TEST_ACTOR = { actorUserId: null, actorType: 'test_script', actorLabel: 'testAdminDeleteOrg.ts', ip: null };
 
 async function main() {
   console.log('Admin org-delete verification\n');
 
   const suffix = randomBytes(4).toString('hex');
-  const orgAId = await withPlatform((q) => createOrg(q, `test-del-a-${suffix}`, 'Test Delete Org A'));
-  const orgBId = await withPlatform((q) => createOrg(q, `test-del-b-${suffix}`, 'Test Delete Org B'));
+  const orgASlug = `test-del-a-${suffix}`;
+  const orgAId = await withPlatform((q) => createOrg(q, orgASlug, 'Test Delete Org A'));
+  const orgBSlug = `test-del-b-${suffix}`;
+  const orgBId = await withPlatform((q) => createOrg(q, orgBSlug, 'Test Delete Org B'));
 
   try {
-    // Org A: give it real data across a few tables, like a real org would have.
     await withPlatform(async (q) => {
       const party = await q.one<{ id: string }>(
         `INSERT INTO parties (org_id, display_name, is_lead, custom) VALUES ($1, 'Test Party', true, '{}'::jsonb) RETURNING id`, [orgAId],
@@ -67,7 +62,6 @@ async function main() {
       await q.exec(`INSERT INTO party_contacts (org_id, party_id, channel, value) VALUES ($1, $2, 'email', 'a@example.com')`, [orgAId, party!.id]);
     });
 
-    // Org B: an active Stripe subscription — this is the refusal path.
     await withPlatform((q) =>
       q.exec(
         `INSERT INTO billing_subscriptions (org_id, stripe_subscription_id, status, price_lookup_keys)
@@ -75,25 +69,35 @@ async function main() {
         [orgBId, `sub_test_${suffix}`],
       ));
 
-    console.log('-- pre-delete row sweep finds org A\'s data --');
+    console.log('-- wrong confirmSlug is refused (400) --');
+    let wrongSlugRejected = false;
+    try {
+      await withPlatform((q) => deleteOrganization(q, orgAId, 'not-the-right-slug', TEST_ACTOR));
+    } catch (err) {
+      wrongSlugRejected = err instanceof HttpError && err.statusCode === 400 && err.code === 'slug_mismatch';
+    }
+    check('wrong confirmSlug throws 400 slug_mismatch', wrongSlugRejected);
+    const orgAStillThereAfterWrongSlug = await withPlatform((q) => q.one(`SELECT 1 FROM organizations WHERE id = $1`, [orgAId]));
+    check('org A untouched after the rejected attempt', !!orgAStillThereAfterWrongSlug);
+
+    console.log('\n-- active/trialing subscription is refused (409) --');
+    let activeSubRejected = false;
+    try {
+      await withPlatform((q) => deleteOrganization(q, orgBId, orgBSlug, TEST_ACTOR));
+    } catch (err) {
+      activeSubRejected = err instanceof HttpError && err.statusCode === 409 && err.code === 'active_subscription';
+    }
+    check('org B (active subscription) throws 409 active_subscription', activeSubRejected);
+    const orgBStillThere = await withPlatform((q) => q.one(`SELECT 1 FROM organizations WHERE id = $1`, [orgBId]));
+    check('org B was never touched', !!orgBStillThere);
+
+    console.log('\n-- a real delete, with the right slug --');
     const preCounts = await withPlatform((q) => rowCounts(q, orgAId));
-    check('org A has parties rows', preCounts.parties === 1, JSON.stringify(preCounts));
-    check('org A has party_contacts rows', preCounts.party_contacts === 1, JSON.stringify(preCounts));
+    check('org A has parties/party_contacts rows before delete', preCounts.parties === 1 && preCounts.party_contacts === 1, JSON.stringify(preCounts));
 
-    console.log('\n-- the route\'s own refusal check --');
-    check('org B reports an active/trialing subscription (route would refuse)', await withPlatform((q) => hasActiveOrTrialingSub(q, orgBId)));
-    check('org A reports no active/trialing subscription (route would proceed)', !(await withPlatform((q) => hasActiveOrTrialingSub(q, orgAId))));
-
-    console.log('\n-- the delete itself, same statement the route runs --');
-    await withPlatform(async (q) => {
-      // Same audit shape auditAdmin() writes: org_id NULL, everything else in diff.
-      await q.exec(
-        `INSERT INTO audit_log (org_id, actor_user, actor_type, action, staff_mode, diff)
-         VALUES (NULL, NULL, 'user', 'admin.organization.delete', true, $1::jsonb)`,
-        [JSON.stringify({ org_id: orgAId, org_name: 'Test Delete Org A', org_slug: `test-del-a-${suffix}`, row_counts: preCounts })],
-      );
-      await q.exec(`DELETE FROM organizations WHERE id = $1`, [orgAId]);
-    });
+    const result = await withPlatform((q) => deleteOrganization(q, orgAId, orgASlug, TEST_ACTOR));
+    check('deleteOrganization returned a result, not null', result !== null);
+    check('result reports the parties/party_contacts rows removed', result?.rowCounts.parties === 1 && result?.rowCounts.party_contacts === 1, JSON.stringify(result?.rowCounts));
 
     const postCounts = await withPlatform((q) => rowCounts(q, orgAId));
     check('org A has zero rows left anywhere after delete', Object.keys(postCounts).length === 0, JSON.stringify(postCounts));
@@ -102,20 +106,20 @@ async function main() {
     check('org A row itself is gone', !orgAGone);
 
     const auditSurvived = await withPlatform((q) =>
-      q.one<{ diff: { org_id: string } }>(
-        `SELECT diff FROM audit_log WHERE action = 'admin.organization.delete' AND org_id IS NULL AND diff->>'org_id' = $1`,
+      q.one<{ diff: { org_id: string }; actor_label: string }>(
+        `SELECT diff, actor_label FROM audit_log WHERE action = 'admin.organization.delete' AND org_id IS NULL AND diff->>'org_id' = $1`,
         [orgAId],
       ));
     check('the audit entry survived the delete (org_id NULL, not cascaded)', auditSurvived?.diff?.org_id === orgAId);
+    check('the audit entry carries the actor_label', auditSurvived?.actor_label === TEST_ACTOR.actorLabel);
 
-    // Org B was never deleted — confirm it's still fully intact.
-    const orgBStillThere = await withPlatform((q) => q.one(`SELECT 1 FROM organizations WHERE id = $1`, [orgBId]));
-    check('org B (active subscription) was never touched', !!orgBStillThere);
+    console.log('\n-- deleting an already-gone org returns null, not an error --');
+    const secondAttempt = await withPlatform((q) => deleteOrganization(q, orgAId, orgASlug, TEST_ACTOR));
+    check('deleting a non-existent org returns null', secondAttempt === null);
   } finally {
     // audit_log is append-only for the app role (REVOKE UPDATE, DELETE —
     // 001_platform_core.sql) — by design, same as every real admin
-    // action's trail, so the two test rows this run wrote are left in
-    // place rather than cleaned up.
+    // action's trail, so the test rows this run wrote are left in place.
     await withPlatform(async (q) => {
       await q.exec(`DELETE FROM organizations WHERE id = $1`, [orgAId]); // no-op if already deleted above
       await q.exec(`DELETE FROM organizations WHERE id = $1`, [orgBId]);

@@ -19,7 +19,7 @@ Each of these was learned the expensive way.
 7. **Commit immediately after a fix.** Two fixes were silently reverted in one
    day by copying files over already-patched ones.
 8. **Secrets never enter a chat, a ticket, or a terminal transcript.**
-9. **Everything runs on acxnet07 (192.168.1.158).** Not acxnet02, not .156.
+9. **Everything runs on acxnet07 (192.168.1.234).** Not acxnet02, not .156.
 
 ---
 

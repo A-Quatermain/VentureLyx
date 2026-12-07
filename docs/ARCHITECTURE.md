@@ -1,7 +1,7 @@
 # Venturelyx — Architecture
 
 **Status:** Draft v0.1 — for review before any application code is written.
-**Host:** acxnet07 (192.168.1.158), Ubuntu 26.04, Docker + Compose.
+**Host:** acxnet07 (192.168.1.234), Ubuntu 26.04, Docker + Compose.
 
 ---
 
