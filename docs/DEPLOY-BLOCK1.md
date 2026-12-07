@@ -133,3 +133,18 @@ upgrades silently corrupt text indexes; ICU is versioned and stable.
 **`oom_score_adj: -500`** protects Postgres from the OOM killer per-container,
 which is why `vm.overcommit_memory` stays at `0` globally where Chromium and V8
 need it.
+
+**After any `.env` credential change, use `--force-recreate`.** `docker
+compose up -d <service>` is not reliable for this — compose only recreates a
+container when it detects the *resolved* config changed, and in practice it
+can report `Running` (no-op) even when a referenced `.env` value actually
+changed, leaving the container on its old credentials with no error or
+warning. Found live during the December 2026 credential rotation: `vx-api`
+silently kept running on the old Stripe/OpenAI/Anthropic keys after a plain
+`up -d api` following a `.env` edit. Always use:
+```
+docker compose -f infra/docker-compose.app.yml --env-file infra/.env up -d --force-recreate <service>
+```
+(or `docker compose restart <service>`, which always restarts regardless of
+config-diff detection) — never a plain `up -d` — whenever the change is to a
+credential/env value rather than the image or compose file itself.
