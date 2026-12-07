@@ -235,7 +235,8 @@ function SmtpCard() {
             Password {data?.passwordConfigured && <span className="text-xs text-success">(already set — leave blank to keep it)</span>}
             <input
               type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-              placeholder={data?.passwordConfigured ? '••••••••' : ''}
+              placeholder={data?.passwordConfigured ? 'Leave blank to keep current password' : ''}
+              autoComplete="new-password"
               className={inputCls}
             />
           </label>

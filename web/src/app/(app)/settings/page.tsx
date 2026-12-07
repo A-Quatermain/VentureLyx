@@ -891,6 +891,7 @@ function LeadSourceProviderKeyCard() {
                 value={keyDraft}
                 onChange={(e) => setKeyDraft(e.target.value)}
                 placeholder="BSA..."
+                autoComplete="new-password"
                 className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
               />
             </div>
@@ -1297,7 +1298,7 @@ function AICard({ canEdit }: { canEdit: boolean }) {
                   <div className="mt-2 flex gap-2">
                     <input
                       type="password"
-                      autoComplete="off"
+                      autoComplete="new-password"
                       placeholder={connected ? 'Replace key…' : 'sk-…'}
                       value={keyDrafts[provider]}
                       onChange={(e) => setKeyDrafts((d) => ({ ...d, [provider]: e.target.value }))}
