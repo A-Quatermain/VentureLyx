@@ -56,6 +56,7 @@ export default function SettingsPage() {
         <YourBusinessesCard />
         <BillingCard canEdit={canEdit} />
         <BusinessCard canEdit={canEdit} />
+        <CompanyMemoryLinkCard />
         <ImportDataCard />
         <ServiceAreaCard canEdit={canEdit} />
         <GrowSenderProfileCard canEdit={canEdit} />
@@ -213,6 +214,26 @@ function ImportDataCard() {
           Open <ArrowRight size={13} weight="bold" />
         </Link>
       </div>
+    </Card>
+  );
+}
+
+function CompanyMemoryLinkCard() {
+  return (
+    <Card className="flex items-center justify-between gap-4 p-6">
+      <div>
+        <p className="font-display text-lg font-bold tracking-tight">Company memory</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          What every AI assistant across the product knows about this business — ideal customers, voice and
+          tone, pricing, hours, and more.
+        </p>
+      </div>
+      <Link
+        href="/settings/company-memory"
+        className="flex items-center gap-1 whitespace-nowrap text-sm font-medium text-primary hover:underline"
+      >
+        Open <ArrowRight size={13} weight="bold" />
+      </Link>
     </Card>
   );
 }

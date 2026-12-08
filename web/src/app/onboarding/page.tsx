@@ -9,7 +9,28 @@ import { BusinessProfileForm, type BusinessProfileValues } from '@/components/Bu
 import { ServiceAreaForm, BLANK_SERVICE_AREA, realCities, type ServiceAreaValues } from '@/components/ServiceAreaForm';
 import { VideoHero } from '@/components/VideoHero';
 
-type Step = 'form' | 'crawling' | 'done';
+type Step = 'form' | 'crawling' | 'done' | 'memory';
+
+const MEMORY_FIELD_ORDER = [
+  'ideal_customers', 'voice_tone', 'pricing_notes', 'services_pricing',
+  'business_hours', 'contact_booking_link', 'licenses_certifications',
+  'common_questions', 'words_to_use_avoid', 'differentiators', 'notes',
+] as const;
+type MemoryField = (typeof MEMORY_FIELD_ORDER)[number];
+const MEMORY_FIELD_LABEL: Record<MemoryField, string> = {
+  ideal_customers: 'Ideal customers',
+  voice_tone: 'Voice and tone',
+  pricing_notes: 'Pricing notes',
+  services_pricing: 'Services and typical prices',
+  business_hours: 'Business hours',
+  contact_booking_link: 'Contact / booking link',
+  licenses_certifications: 'Licenses and certifications',
+  common_questions: 'Common customer questions and objections',
+  words_to_use_avoid: 'Words to use / avoid',
+  differentiators: 'Differentiators',
+  notes: 'Notes',
+};
+type MemoryFields = Partial<Record<MemoryField, string | null>>;
 
 const BLANK_PROFILE: BusinessProfileValues = { name: '', website_url: '', vertical: '', service_area: '' };
 
@@ -56,6 +77,8 @@ export default function OnboardingPage() {
   const [step, setStep] = useState<Step>('form');
   const [siteId, setSiteId] = useState<string | null>(null);
   const [health, setHealth] = useState<number | null>(null);
+  const [memoryFields, setMemoryFields] = useState<MemoryFields | null>(null);
+  const [memorySaving, setMemorySaving] = useState(false);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -94,6 +117,20 @@ export default function OnboardingPage() {
                   radiusMiles: Number(serviceArea.radiusMiles),
                 };
           await apiFetch('/service-area', { method: 'PUT', body: JSON.stringify(body) });
+        } catch {
+          // Swallowed on purpose — see comment above.
+        }
+      }
+
+      // Same best-effort treatment: a brand-new org has nothing to lose by
+      // trying, and nothing breaks onboarding if the fetch/draft fails —
+      // the owner fills Company Memory by hand in Settings either way.
+      if (profile.website_url.trim()) {
+        try {
+          const filled = await apiFetch<MemoryFields>('/company-memory/fill-from-url', {
+            method: 'POST', body: JSON.stringify({ url: profile.website_url.trim() }),
+          });
+          setMemoryFields(filled);
         } catch {
           // Swallowed on purpose — see comment above.
         }
@@ -141,9 +178,23 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     if (step !== 'done') return;
-    const t = setTimeout(() => router.push('/home'), 1500);
+    const t = setTimeout(() => {
+      if (memoryFields) setStep('memory');
+      else router.push('/home');
+    }, 1500);
     return () => clearTimeout(t);
-  }, [step, router]);
+  }, [step, router, memoryFields]);
+
+  async function onContinueFromMemory() {
+    setMemorySaving(true);
+    try {
+      await apiFetch('/company-memory', { method: 'PUT', body: JSON.stringify(memoryFields ?? {}) });
+    } catch {
+      // Best-effort — the owner can always fix this in Settings afterward.
+    } finally {
+      router.push('/home');
+    }
+  }
 
   if (step === 'crawling' || step === 'done') {
     return (
@@ -173,9 +224,41 @@ export default function OnboardingPage() {
             <p className="mt-1 text-sm text-muted-foreground">Your starting SEO health score</p>
           </>
         )}
-        <button onClick={() => router.push('/home')} className="mt-6 text-sm font-medium text-primary hover:underline">
+        <button
+          onClick={() => (memoryFields ? setStep('memory') : router.push('/home'))}
+          className="mt-6 text-sm font-medium text-primary hover:underline"
+        >
           {step === 'done' ? 'Continue →' : 'Skip for now →'}
         </button>
+      </OnboardingLayout>
+    );
+  }
+
+  if (step === 'memory' && memoryFields) {
+    return (
+      <OnboardingLayout wide>
+        <div className="text-left">
+          <p className="font-display text-lg font-bold tracking-tight lg:hidden">Venturelyx</p>
+          <h2 className="mt-1 font-display text-2xl font-bold tracking-tight">Here&rsquo;s what we found on your site</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Edit anything before continuing — this feeds every AI assistant across Venturelyx.</p>
+
+          <div className="mt-6 grid gap-3 sm:grid-cols-2">
+            {MEMORY_FIELD_ORDER.map((f) => (
+              <label key={f} className="flex flex-col gap-1 text-sm text-muted-foreground">
+                {MEMORY_FIELD_LABEL[f]}
+                <textarea
+                  value={memoryFields[f] ?? ''}
+                  onChange={(e) => setMemoryFields((prev) => ({ ...prev, [f]: e.target.value }))}
+                  className="min-h-[70px] w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                />
+              </label>
+            ))}
+          </div>
+
+          <Button onClick={onContinueFromMemory} disabled={memorySaving} className="mt-6 w-full">
+            {memorySaving ? 'Saving…' : 'Continue'}
+          </Button>
+        </div>
       </OnboardingLayout>
     );
   }

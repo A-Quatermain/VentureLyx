@@ -14,6 +14,7 @@ import { HttpError, requireProvisioned } from '../plugins/context.js';
 import { moduleGate } from '../lib/moduleAccess.js';
 import { computeGrowthScore } from '../lib/growthScore.js';
 import { getSenderProfile } from '../lib/growTemplate.js';
+import { appendCompanyMemory } from '../lib/companyMemory.js';
 import type { Querier } from '../lib/db.js';
 
 const METRIC_KEYS = [
@@ -68,7 +69,7 @@ export default async function aiRoutes(app: FastifyInstance) {
     const gen = streamAI({
       orgId,
       feature,
-      system: prompt.system,
+      system: appendCompanyMemory(prompt.system, ctx.companyMemory),
       messages: [{ role: 'user', content: prompt.user }],
       providerPreference: ctx.providerPreference,
       clients: ctx.clients,
@@ -115,7 +116,7 @@ export default async function aiRoutes(app: FastifyInstance) {
     const gen = streamAI({
       orgId,
       feature,
-      system: prompt.system,
+      system: appendCompanyMemory(prompt.system, ctx.companyMemory),
       messages: [{ role: 'user', content: prompt.user }],
       maxTokens: 400,
       providerPreference: ctx.providerPreference,
@@ -194,7 +195,7 @@ export default async function aiRoutes(app: FastifyInstance) {
     const gen = streamAI({
       orgId,
       feature,
-      system: prompt.system,
+      system: appendCompanyMemory(prompt.system, ctx.companyMemory),
       messages: [{ role: 'user', content: prompt.user }],
       maxTokens: 500,
       providerPreference: ctx.providerPreference,
@@ -281,7 +282,7 @@ export default async function aiRoutes(app: FastifyInstance) {
     const gen = streamAI({
       orgId,
       feature,
-      system: prompt.system,
+      system: appendCompanyMemory(prompt.system, ctx.companyMemory),
       messages: [{ role: 'user', content: prompt.user }],
       maxTokens: 800,
       providerPreference: ctx.providerPreference,
@@ -366,7 +367,7 @@ export default async function aiRoutes(app: FastifyInstance) {
     const gen = streamAI({
       orgId,
       feature,
-      system: prompt.system,
+      system: appendCompanyMemory(prompt.system, ctx.companyMemory),
       messages: [{ role: 'user', content: prompt.user }],
       maxTokens: 800,
       providerPreference: ctx.providerPreference,
@@ -410,7 +411,7 @@ export default async function aiRoutes(app: FastifyInstance) {
     const gen = streamAI({
       orgId,
       feature,
-      system,
+      system: appendCompanyMemory(system, ctx.companyMemory),
       messages: [{ role: 'user', content: `Write the page. Topic / target keyword: ${body.topic}` }],
       maxTokens: 1500,
       providerPreference: ctx.providerPreference,
@@ -458,7 +459,7 @@ export default async function aiRoutes(app: FastifyInstance) {
     const gen = streamAI({
       orgId,
       feature,
-      system,
+      system: appendCompanyMemory(system, ctx.companyMemory),
       messages: [{ role: 'user', content: user }],
       maxTokens: 500,
       providerPreference: ctx.providerPreference,
@@ -550,7 +551,7 @@ export default async function aiRoutes(app: FastifyInstance) {
     const gen = streamAI({
       orgId,
       feature,
-      system: prompt.system,
+      system: appendCompanyMemory(prompt.system, ctx.companyMemory),
       messages: [{ role: 'user', content: prompt.user }],
       maxTokens: 400,
       providerPreference: ctx.providerPreference,

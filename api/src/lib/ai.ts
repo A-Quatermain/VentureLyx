@@ -10,6 +10,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 import { decryptSecret } from './auth.js';
 import type { Querier } from './db.js';
+import { renderCompanyMemoryBlock } from './companyMemory.js';
 
 export type Tier = 'heavy' | 'primary' | 'cheap';
 
@@ -26,13 +27,14 @@ export type Feature =
   | 'followup_assistant'
   | 'seo_issue_fix'
   | 'competitor_critique'
-  | 'leadsource_search_assist';
+  | 'leadsource_search_assist'
+  | 'company_memory_fill';
 
 export const FEATURES: Feature[] = [
   'seo_recommendations', 'page_generation', 'review_response',
   'next_best_action', 'metric_explanation', 'business_blueprint', 'sequence_writing',
   'ai_visibility_check', 'reply_classification', 'followup_assistant', 'seo_issue_fix',
-  'competitor_critique', 'leadsource_search_assist',
+  'competitor_critique', 'leadsource_search_assist', 'company_memory_fill',
 ];
 
 export type Provider = 'anthropic' | 'openai';
@@ -69,6 +71,10 @@ export const FEATURE_TIER: Record<Feature, Tier> = {
   // as metric_explanation: short input, short deterministic-ish output,
   // not a generation task.
   leadsource_search_assist: 'cheap',
+  // Drafts the whole company-memory field set from a crawled homepage —
+  // same "generate real prose from real input" shape as page_generation,
+  // run once per org (onboarding) rather than per-request.
+  company_memory_fill: 'primary',
 };
 
 // claude-opus-5 / claude-sonnet-5 / claude-haiku-4-5-20251001 are the current
@@ -438,13 +444,18 @@ export interface AIContext {
   clients: AIClients;
   modelOverride?: { provider: Provider; model: string };
   capExceeded: boolean;
+  /** Rendered company-memory block (lib/companyMemory.ts), ready to
+   *  splice into a system prompt — null if the org has nothing recorded
+   *  yet (no memory row, no service area, no tracked competitors). */
+  companyMemory: string | null;
 }
 
 /** Every AI-backed route's setup boilerplate: settings, clients (shared or
- *  BYO), and whether this org's monthly spend cap — the org-wide one, OR
+ *  BYO), whether this org's monthly spend cap — the org-wide one, OR
  *  this specific feature's own cap, whichever is set and lower in practice —
- *  is already hit. Shared by routes/ai.ts and routes/grow.ts's
- *  sequence-writing endpoints rather than each re-deriving it. */
+ *  is already hit, and the org's company-memory block. Shared by
+ *  routes/ai.ts and routes/grow.ts's sequence-writing endpoints rather
+ *  than each re-deriving it. */
 export async function resolveAIContext(db: Querier, orgId: string, feature: Feature): Promise<AIContext> {
   const settings = await getAISettings(db, orgId);
   const clients = await getAIClients(db, orgId);
@@ -458,9 +469,11 @@ export async function resolveAIContext(db: Querier, orgId: string, feature: Feat
     const spentOnFeature = await getMonthlySpendByFeature(db, orgId, feature);
     capExceeded = spentOnFeature >= featureCap;
   }
+  const companyMemory = await renderCompanyMemoryBlock(db, orgId);
   return {
     providerPreference: settings.providerPreference,
     clients,
+    companyMemory,
     modelOverride: settings.modelOverrides[feature],
     capExceeded,
   };

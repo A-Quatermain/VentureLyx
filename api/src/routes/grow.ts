@@ -22,6 +22,7 @@ import {
   CAP_MESSAGE, logAiUsage, resolveAIContext, staticEvents, streamAI, streamEventsToSSE,
 } from '../lib/ai.js';
 import { INSERT_COLUMNS, processRecords, summarize } from '../lib/growContactImport.js';
+import { appendCompanyMemory } from '../lib/companyMemory.js';
 import {
   applyMapping, canAutoAccept, guessMapping, mappingMatchesHeaders, type MappingConfig,
 } from '../lib/growContactImportMapping.js';
@@ -1214,7 +1215,7 @@ export default async function growRoutes(app: FastifyInstance) {
 
     let acc = '';
     const gen = streamAI({
-      orgId, feature, system,
+      orgId, feature, system: appendCompanyMemory(system, ctx.companyMemory),
       messages: [{ role: 'user', content: user }],
       maxTokens: 3000,
       providerPreference: ctx.providerPreference,
@@ -1301,7 +1302,7 @@ export default async function growRoutes(app: FastifyInstance) {
       : `Rewrite:\n"""\n${body.text}\n"""`;
 
     const gen = streamAI({
-      orgId, feature, system,
+      orgId, feature, system: appendCompanyMemory(system, ctx.companyMemory),
       messages: [{ role: 'user', content: userMsg }],
       maxTokens: 400,
       providerPreference: ctx.providerPreference,
