@@ -22,7 +22,7 @@ const memoryFieldsSchema = z.object(
 // Strips script/style blocks and tags down to visible text — good enough
 // to hand a homepage to the model for drafting; this isn't trying to be
 // a real HTML parser, just a quick way to not feed it raw markup.
-function htmlToText(html: string): string {
+export function htmlToText(html: string): string {
   return html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -40,7 +40,7 @@ Output ONLY a JSON object with these exact keys (every value a string, or null i
 ${MEMORY_FIELDS.map((f) => `"${f}"`).join(', ')}
 Base every value strictly on what the page text actually says — never invent a price, hour, license, or claim that isn't there. If the page doesn't mention something, use null for that key. No markdown, no commentary, just the JSON object.`;
 
-async function draftMemoryFromText(
+export async function draftMemoryFromText(
   orgId: string, orgName: string, pageText: string, ctx: Awaited<ReturnType<typeof resolveAIContext>>,
   logUsage: (entry: { provider: 'anthropic' | 'openai'; model: string; approxTokens: number }) => Promise<void>,
 ): Promise<MemoryFields> {
