@@ -1471,6 +1471,71 @@ export interface GrowScheduleProjectionResponse {
   mailbox_ramps: GrowMailboxRamp[];
 }
 
+// ---- Grow campaign reports --------------------------------------------------
+
+export interface GrowReportContacts {
+  total: number;
+  verified: number;
+  unverified: number;
+  held: number;
+  suppressed: number;
+}
+
+export interface GrowReportSending {
+  sent: number;
+  delivered: null;
+  bouncedHard: number;
+  bouncedSoft: number;
+  replied: number;
+  unsubscribed: number;
+  remaining: number;
+  removed: number;
+  terminal: number;
+}
+
+export interface GrowReportMailboxHealth {
+  address: string;
+  status: string;
+  attempts: number;
+  bounced: number;
+  bounceRatePct: number | null;
+  safeLimitPct: number;
+  stepsDown: number;
+  healthySince: string | null;
+  currentCap: number;
+  steadyCap: number;
+}
+
+export interface GrowReportDailyPoint { date: string; sent: number; bounced: number }
+
+export interface GrowCampaignReport {
+  id: string;
+  name: string;
+  status: string;
+  contacts: GrowReportContacts;
+  sending: GrowReportSending;
+  dailyLimit: number;
+  estimatedFinishDate: string | null;
+  whyPausedOrSlow: string[];
+  mailboxHealth: GrowReportMailboxHealth[];
+  dailySeries: GrowReportDailyPoint[];
+}
+
+export interface GrowOrgSummaryCampaign {
+  id: string; name: string; status: string;
+  totalContacts: number; remaining: number; dailyLimit: number; estimatedFinishDate: string | null;
+}
+
+export interface GrowOrgSummary {
+  orgName: string;
+  generatedAt: string;
+  totals: {
+    campaigns: number; contacts: number; sent: number;
+    bouncedHard: number; bouncedSoft: number; replied: number; unsubscribed: number;
+  };
+  campaigns: GrowOrgSummaryCampaign[];
+}
+
 // ---- Grow contacts import --------------------------------------------------
 
 export interface GrowImportSlotMapping {

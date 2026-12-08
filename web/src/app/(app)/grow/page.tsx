@@ -284,6 +284,9 @@ export default function GrowPage() {
             <Link href="/grow/sending" className="text-sm font-medium text-primary hover:underline">
               Sending setup →
             </Link>
+            <Link href="/grow/reports" className="text-sm font-medium text-primary hover:underline">
+              Reports →
+            </Link>
             {canEdit && <Button onClick={() => setCreating(true)}>New campaign</Button>}
           </div>
         }
