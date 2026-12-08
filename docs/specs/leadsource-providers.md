@@ -81,7 +81,23 @@ separate self-service agreement, each with different terms).
 - [FullEnrich API Reseller Partners](https://fullenrich.com/partners/resellers)
 - [FullEnrich Pricing](https://fullenrich.com/pricing)
 
-## Decision points (summary)
+## Decision (made)
+
+**No paid contact provider for now.** LeadSource keeps selling on what
+it already reliably has — new business filings, address, filing date,
+and the business's own website once found — plus the existing
+optional, owner-supplied Brave Search key for anyone who wants the
+website-discovery enrichment path. No Coresignal (or any other vendor
+from the comparison above) gets added, and no further legal
+confirmation chase is needed right now.
+
+**Revisit when paying customers actually ask for contact-level data**
+(a name/email/phone on the filing, not just the business's own site) —
+at that point, re-open this document rather than starting fresh, since
+the vendor comparison, pricing, and the brand-new-entity coverage
+caveat above will still apply.
+
+## Decision points (original, now resolved — kept for the record)
 
 1. Pursue a written confirmation from Coresignal's sales/legal team on
    the self-serve resale-to-clients clause before building anything.
