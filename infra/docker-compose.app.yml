@@ -14,7 +14,11 @@ networks:
 services:
   api:
     build:
-      context: ../api
+      # Context is the repo root, not api/, so the Dockerfile can also
+      # COPY docs/help — the in-app Help Center's markdown source. Every
+      # COPY path below is prefixed with api/ accordingly.
+      context: ..
+      dockerfile: api/Dockerfile
     image: venturelyx/api:latest
     container_name: vx-api
     restart: unless-stopped

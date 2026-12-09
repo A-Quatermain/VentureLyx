@@ -1,0 +1,28 @@
+# Repo root is the api image's build context (infra/docker-compose.app.yml)
+# so its Dockerfile can also COPY docs/help. Everything else at this level
+# is irrelevant to that image — most of it (infra/.env*, secrets/, backups/,
+# logs/) must never reach a build context at all.
+.git
+.claude
+node_modules
+dist
+npm-debug.log
+
+Vent_FullPC
+artifacts
+backups
+data
+infra
+logs
+mnt
+mockups
+scripts
+secrets
+web
+workers
+db
+
+# docs/* is excluded, then docs/help is let back in explicitly — order
+# matters for dockerignore exceptions.
+docs/*
+!docs/help

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Gauge, Kanban, MagnifyingGlass, Compass, Package, TrendUp, Robot, Lock,
-  Buildings, List, X, Star, Gear,
+  Buildings, List, X, Star, Gear, Question,
 } from '@phosphor-icons/react';
 import type { Organization } from '@/lib/types';
 import { OrgSwitcher } from '@/components/OrgSwitcher';
@@ -36,6 +36,25 @@ const NAV_BOTTOM = [
   { href: '/reviews', label: 'Reviews', icon: Star, moduleKey: 'reviews' as const },
   { href: '/settings', label: 'Settings', icon: Gear, moduleKey: null },
 ] as const;
+
+// Longest-prefix match against the current path -> that module's help
+// guide. Order matters only in that /source (LeadSource's actual route)
+// isn't a prefix of anything else here, so a simple find() is enough.
+const HELP_ROUTE_MAP: Array<{ prefix: string; slug: string }> = [
+  { prefix: '/home', slug: 'modules/command-center' },
+  { prefix: '/operate', slug: 'modules/operate' },
+  { prefix: '/scaleseo', slug: 'modules/scaleseo' },
+  { prefix: '/grow', slug: 'modules/grow' },
+  { prefix: '/ai-team', slug: 'modules/ai-team' },
+  { prefix: '/reviews', slug: 'modules/reviews' },
+  { prefix: '/source', slug: 'modules/leadsource' },
+  { prefix: '/settings', slug: 'modules/billing' },
+];
+
+function helpHrefFor(pathname: string): string {
+  const match = HELP_ROUTE_MAP.find((r) => pathname.startsWith(r.prefix));
+  return match ? `/help/${match.slug}` : '/help';
+}
 
 function NavLink({
   href,
@@ -177,6 +196,14 @@ export function AppShell({
             <OrgSwitcher organizations={organizations} currentOrgId={currentOrgId} />
           </div>
           <div className="flex items-center gap-2">
+            <Link
+              href={helpHrefFor(pathname)}
+              aria-label="Help"
+              title="Help"
+              className="grid h-9 w-9 place-items-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <Question size={16} weight="bold" />
+            </Link>
             <ThemeToggle />
             <SignOutButton />
           </div>

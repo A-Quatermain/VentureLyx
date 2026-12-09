@@ -15,11 +15,15 @@ import { apiFetch, ApiError } from '@/lib/api';
 // adding a module always has); Growth Partner and Launch & Growth are
 // sales-assisted — their "upgrade" is routing into the Growth Scan funnel,
 // not an instant checkout call, so there's no lookup key to send here at all.
-type TierFlow =
+export type TierFlow =
   | { kind: 'checkout'; lookupKey: string }
   | { kind: 'growth-scan' };
 
-const MODULE_TIER: Record<string, { tier: string; price: string; flow: TierFlow }> = {
+// Exported for the Help Center (web/src/app/(app)/help/**): a module guide
+// is visible to every member regardless of plan, but still needs to show
+// "Not on your plan" with the right tier/price — same facts, smaller UI,
+// so it reads from this instead of keeping its own copy to drift from.
+export const MODULE_TIER: Record<string, { tier: string; price: string; flow: TierFlow }> = {
   operate: { tier: 'Platform', price: '$129/mo', flow: { kind: 'checkout', lookupKey: 'platform_monthly' } },
   scaleseo: { tier: 'Growth Partner', price: '$349/mo', flow: { kind: 'growth-scan' } },
   reviews: { tier: 'Growth Partner', price: '$349/mo', flow: { kind: 'growth-scan' } },

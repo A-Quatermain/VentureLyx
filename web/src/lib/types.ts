@@ -1882,3 +1882,28 @@ export interface WaitlistEntry {
   created_at: string;
   updated_at: string;
 }
+
+// ---- Help Center -----------------------------------------------------------
+
+export type HelpSection = 'getting-started' | 'modules' | 'security' | 'rules' | 'faq';
+
+export interface HelpArticleMeta {
+  slug: string;
+  title: string;
+  section: HelpSection;
+  module: string | null;
+  order: number;
+  summary: string;
+}
+
+export interface HelpArticle extends HelpArticleMeta {
+  body: string;
+  toc: Array<{ id: string; text: string; level: number }>;
+}
+
+export interface HelpSearchHit {
+  slug: string;
+  title: string;
+  section: HelpSection;
+  snippet: string;
+}
