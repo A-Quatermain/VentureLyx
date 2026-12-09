@@ -8,10 +8,12 @@
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import QRCode from 'qrcode';
 import { withPlatform } from '../lib/db.js';
 import {
   SESSION_COOKIE, SESSION_TTL_DAYS, audit, hashToken, newSessionToken,
   newTotpSecret, makeTotp, verifyPassword, verifyTotp, hashPassword, sessionCookieOptions,
+  encryptSecret, decryptSecret, generateRecoveryCodes, hashRecoveryCodes, consumeRecoveryCode,
 } from '../lib/auth.js';
 import { slugify } from '../lib/slug.js';
 import { HttpError, isSignupsPaused } from '../plugins/context.js';
@@ -286,30 +288,48 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post('/auth/mfa', {
     config: { rateLimit: { max: 10, timeWindow: '5 minutes' } },
   }, async (req) => {
-    const { code } = z.object({ code: z.string().min(6).max(10) }).parse(req.body);
+    const { code } = z.object({ code: z.string().min(6).max(12) }).parse(req.body);
     const sess = req.session;
     if (!sess) throw new HttpError(401, 'Sign in first', 'not_authenticated');
     if (sess.mfa_satisfied) return { ok: true };
 
     const row = await withPlatform((q) =>
-      q.one<{ totp_secret_enc: Buffer | null; email: string }>(
-        `SELECT totp_secret_enc, email FROM users WHERE id = $1`,
+      q.one<{
+        totp_secret_enc: Buffer | null; totp_secret_iv: Buffer | null; totp_secret_tag: Buffer | null;
+        recovery_codes_enc: Buffer | null; email: string;
+      }>(
+        `SELECT totp_secret_enc, totp_secret_iv, totp_secret_tag, recovery_codes_enc, email
+           FROM users WHERE id = $1`,
         [sess.user_id],
       ),
     );
     if (!row?.totp_secret_enc) throw new HttpError(400, 'Two-factor is not set up', 'no_mfa');
 
-    const secret = row.totp_secret_enc.toString('utf8');
-    if (!verifyTotp(secret, row.email, code)) {
+    // A recovery code never matches /^\d{6,12}$/ (it's hex digits plus a
+    // hyphen) — only try the slower hash-array scan when the TOTP shape
+    // doesn't even apply, so normal logins never pay for it.
+    const looksLikeTotp = /^\d{6,12}$/.test(code.trim());
+    if (looksLikeTotp && row.totp_secret_iv && row.totp_secret_tag) {
+      const secret = decryptSecret(row.totp_secret_enc, row.totp_secret_iv, row.totp_secret_tag);
+      if (verifyTotp(secret, row.email, code)) {
+        await withPlatform(async (q) => {
+          await q.exec(`UPDATE sessions SET mfa_satisfied = true WHERE id = $1`, [sess.id]);
+          await audit(q, { orgId: sess.org_id, actorUser: sess.user_id, action: 'auth.mfa_verified', ip: req.ip });
+        });
+        return { ok: true };
+      }
       throw new HttpError(401, 'That code is not right. Codes change every 30 seconds.', 'bad_code');
     }
 
+    const remaining = consumeRecoveryCode(row.recovery_codes_enc, code);
+    if (!remaining) throw new HttpError(401, 'That code is not right.', 'bad_code');
+
     await withPlatform(async (q) => {
-      await q.exec(`UPDATE sessions SET mfa_satisfied = true WHERE id = $1`, [sess.id]);
-      await audit(q, {
-        orgId: sess.org_id, actorUser: sess.user_id,
-        action: 'auth.mfa_verified', ip: req.ip,
-      });
+      await q.exec(
+        `UPDATE sessions SET mfa_satisfied = true WHERE id = $1`, [sess.id],
+      );
+      await q.exec(`UPDATE users SET recovery_codes_enc = $2 WHERE id = $1`, [sess.user_id, remaining]);
+      await audit(q, { orgId: sess.org_id, actorUser: sess.user_id, action: 'auth.mfa_recovery_used', ip: req.ip });
     });
     return { ok: true };
   });
@@ -324,31 +344,36 @@ export default async function authRoutes(app: FastifyInstance) {
     // rather than a separate screen, per docs/DESIGN.md). Mirrors the
     // in_health_score / is_primary convention from seo_latest_score
     // (migration 004): WIP sites are tracked but never the headline score.
-    const orgs = await withPlatform((q) =>
-      q.rows<{
-        id: string; name: string; slug: string; role: string; modules: unknown;
-        health: number | null; siteCount: number;
-      }>(
-        `SELECT o.id, o.name, o.slug, m.role, o.modules,
-                health_row.health, COALESCE(site_row.n, 0)::int AS "siteCount"
-           FROM memberships m
-           JOIN organizations o ON o.id = m.org_id
-      LEFT JOIN LATERAL (
-                  SELECT sc.health
-                    FROM seo_scores sc
-                    JOIN seo_sites s ON s.id = sc.site_id
-                   WHERE s.org_id = o.id AND s.is_primary AND s.in_health_score
-                   ORDER BY sc.computed_at DESC
-                   LIMIT 1
-                ) health_row ON true
-      LEFT JOIN LATERAL (
-                  SELECT count(*)::int AS n FROM seo_sites s WHERE s.org_id = o.id
-                ) site_row ON true
-          WHERE m.user_id = $1 AND o.deleted_at IS NULL
-          ORDER BY o.name`,
-        [sess.user_id],
+    const [orgs, mfaRow] = await Promise.all([
+      withPlatform((q) =>
+        q.rows<{
+          id: string; name: string; slug: string; role: string; modules: unknown;
+          health: number | null; siteCount: number;
+        }>(
+          `SELECT o.id, o.name, o.slug, m.role, o.modules,
+                  health_row.health, COALESCE(site_row.n, 0)::int AS "siteCount"
+             FROM memberships m
+             JOIN organizations o ON o.id = m.org_id
+        LEFT JOIN LATERAL (
+                    SELECT sc.health
+                      FROM seo_scores sc
+                      JOIN seo_sites s ON s.id = sc.site_id
+                     WHERE s.org_id = o.id AND s.is_primary AND s.in_health_score
+                     ORDER BY sc.computed_at DESC
+                     LIMIT 1
+                  ) health_row ON true
+        LEFT JOIN LATERAL (
+                    SELECT count(*)::int AS n FROM seo_sites s WHERE s.org_id = o.id
+                  ) site_row ON true
+            WHERE m.user_id = $1 AND o.deleted_at IS NULL
+            ORDER BY o.name`,
+          [sess.user_id],
+        ),
       ),
-    );
+      withPlatform((q) =>
+        q.one<{ totp_enabled_at: string | null }>(`SELECT totp_enabled_at FROM users WHERE id = $1`, [sess.user_id]),
+      ),
+    ]);
 
     return {
       authenticated: true,
@@ -358,6 +383,7 @@ export default async function authRoutes(app: FastifyInstance) {
         email: sess.email,
         name: sess.full_name,
         isStaff: sess.is_platform_staff,
+        mfaEnabled: !!mfaRow?.totp_enabled_at,
       },
       currentOrgId: sess.org_id,
       role: req.role,
@@ -412,14 +438,17 @@ export default async function authRoutes(app: FastifyInstance) {
     const sess = req.requireAuth();
     const secret = newTotpSecret();
     const uri = makeTotp(secret, sess.email).toString();
+    const { enc, iv, tag } = encryptSecret(secret);
 
     await withPlatform((q) =>
       q.exec(
-        `UPDATE users SET totp_secret_enc = $2 WHERE id = $1 AND totp_enabled_at IS NULL`,
-        [sess.user_id, Buffer.from(secret, 'utf8')],
+        `UPDATE users SET totp_secret_enc = $2, totp_secret_iv = $3, totp_secret_tag = $4
+          WHERE id = $1 AND totp_enabled_at IS NULL`,
+        [sess.user_id, enc, iv, tag],
       ),
     );
-    return { secret, otpauthUri: uri };
+    const qrDataUri = await QRCode.toDataURL(uri, { width: 240, margin: 1 });
+    return { secret, otpauthUri: uri, qrDataUri };
   });
 
   app.post('/auth/mfa/confirm', async (req) => {
@@ -427,23 +456,76 @@ export default async function authRoutes(app: FastifyInstance) {
     const { code } = z.object({ code: z.string().min(6).max(10) }).parse(req.body);
 
     const row = await withPlatform((q) =>
-      q.one<{ totp_secret_enc: Buffer | null }>(
-        `SELECT totp_secret_enc FROM users WHERE id = $1`, [sess.user_id],
+      q.one<{ totp_secret_enc: Buffer | null; totp_secret_iv: Buffer | null; totp_secret_tag: Buffer | null }>(
+        `SELECT totp_secret_enc, totp_secret_iv, totp_secret_tag FROM users WHERE id = $1`, [sess.user_id],
       ),
     );
-    if (!row?.totp_secret_enc) throw new HttpError(400, 'Start setup first', 'no_pending_mfa');
+    if (!row?.totp_secret_enc || !row.totp_secret_iv || !row.totp_secret_tag) {
+      throw new HttpError(400, 'Start setup first', 'no_pending_mfa');
+    }
 
-    const secret = row.totp_secret_enc.toString('utf8');
+    const secret = decryptSecret(row.totp_secret_enc, row.totp_secret_iv, row.totp_secret_tag);
     if (!verifyTotp(secret, sess.email, code)) {
       throw new HttpError(400, 'That code is not right. Try the next one.', 'bad_code');
     }
 
+    const recoveryCodes = generateRecoveryCodes();
     await withPlatform(async (q) => {
-      await q.exec(`UPDATE users SET totp_enabled_at = now() WHERE id = $1`, [sess.user_id]);
+      await q.exec(
+        `UPDATE users SET totp_enabled_at = now(), recovery_codes_enc = $2 WHERE id = $1`,
+        [sess.user_id, hashRecoveryCodes(recoveryCodes)],
+      );
       await audit(q, {
         orgId: sess.org_id, actorUser: sess.user_id,
         action: 'auth.mfa_enabled', ip: req.ip,
       });
+    });
+    return { ok: true, recoveryCodes };
+  });
+
+  // ---- disable 2FA --------------------------------------------------------
+  app.post('/auth/mfa/disable', async (req) => {
+    const sess = req.requireAuth();
+    const body = z.object({ password: z.string().min(1), code: z.string().min(6).max(12) }).parse(req.body);
+
+    const row = await withPlatform((q) =>
+      q.one<{
+        password_hash: string | null; totp_secret_enc: Buffer | null;
+        totp_secret_iv: Buffer | null; totp_secret_tag: Buffer | null; recovery_codes_enc: Buffer | null;
+      }>(
+        `SELECT password_hash, totp_secret_enc, totp_secret_iv, totp_secret_tag, recovery_codes_enc
+           FROM users WHERE id = $1`,
+        [sess.user_id],
+      ),
+    );
+    if (!(await verifyPassword(row?.password_hash ?? null, body.password))) {
+      throw new HttpError(401, 'Current password is incorrect', 'bad_credentials');
+    }
+    if (!row?.totp_secret_enc || !row.totp_secret_iv || !row.totp_secret_tag) {
+      throw new HttpError(400, 'Two-factor is not set up', 'no_mfa');
+    }
+
+    const looksLikeTotp = /^\d{6,12}$/.test(body.code.trim());
+    const secret = decryptSecret(row.totp_secret_enc, row.totp_secret_iv, row.totp_secret_tag);
+    const totpOk = looksLikeTotp && verifyTotp(secret, sess.email, body.code);
+    const recoveryOk = !looksLikeTotp && consumeRecoveryCode(row.recovery_codes_enc, body.code) !== null;
+    if (!totpOk && !recoveryOk) throw new HttpError(401, 'That code is not right.', 'bad_code');
+
+    await withPlatform(async (q) => {
+      await q.exec(
+        `UPDATE users SET totp_secret_enc = NULL, totp_secret_iv = NULL, totp_secret_tag = NULL,
+                           totp_enabled_at = NULL, recovery_codes_enc = NULL
+          WHERE id = $1`,
+        [sess.user_id],
+      );
+      // Disabling 2FA is exactly the kind of account change a stolen
+      // session must not get to make and then keep riding on — kill every
+      // other session, same reasoning as change-password just above.
+      await q.exec(
+        `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`,
+        [sess.user_id, sess.id],
+      );
+      await audit(q, { orgId: sess.org_id, actorUser: sess.user_id, action: 'auth.mfa_disabled', ip: req.ip });
     });
     return { ok: true };
   });

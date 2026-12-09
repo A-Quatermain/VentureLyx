@@ -28,6 +28,36 @@ export const SESSION_TTL_DAYS = 14;
 export const newSessionToken = () => randomBytes(32).toString('base64url');
 export const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 
+// --- MFA recovery codes -----------------------------------------------------
+// High-entropy (40 bits each) and single-use, so unlike a password they need
+// no per-code salt — a plain SHA-256 (the same primitive hashToken() already
+// uses for session/reset tokens) is the right primitive here, not vault
+// encryption: these are shown once at generation time and never need to be
+// displayed again, only matched against and then discarded.
+const RECOVERY_CODE_COUNT = 8;
+
+export function generateRecoveryCodes(): string[] {
+  return Array.from({ length: RECOVERY_CODE_COUNT }, () => {
+    const raw = randomBytes(5).toString('hex'); // 10 hex chars, 40 bits
+    return `${raw.slice(0, 5)}-${raw.slice(5)}`.toUpperCase();
+  });
+}
+
+export function hashRecoveryCodes(codes: string[]): Buffer {
+  return Buffer.from(JSON.stringify(codes.map(hashToken)));
+}
+
+/** Returns the remaining hashes with the matched one removed, or null if no code matched. */
+export function consumeRecoveryCode(stored: Buffer | null, code: string): Buffer | null {
+  if (!stored) return null;
+  const hashes: string[] = JSON.parse(stored.toString('utf8'));
+  const target = hashToken(code.trim().toUpperCase());
+  const idx = hashes.indexOf(target);
+  if (idx === -1) return null;
+  hashes.splice(idx, 1);
+  return Buffer.from(JSON.stringify(hashes));
+}
+
 // Shared by every route that sets the session cookie (routes/auth.ts,
 // routes/growthScans.ts's self-service signup) — defined once so a cookie
 // setting (domain scoping in particular — see routes/auth.ts's own comment

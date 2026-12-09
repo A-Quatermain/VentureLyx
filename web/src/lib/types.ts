@@ -66,6 +66,7 @@ export interface MeResponse {
     email: string;
     name: string;
     isStaff: boolean;
+    mfaEnabled: boolean;
   };
   currentOrgId?: string | null;
   role?: string | null;
@@ -1328,6 +1329,38 @@ export interface OperateIntakeKeyCreated {
   key: string; // full raw key — present only in the create response, shown once
   key_prefix: string;
   label: string;
+}
+
+// ---- Team (members / invites) ---------------------------------------------
+export interface TeamMember {
+  id: string; // memberships.id
+  user_id: string;
+  email: string;
+  full_name: string | null;
+  role: 'owner' | 'admin' | 'manager' | 'staff' | 'viewer';
+  accepted_at: string | null;
+  created_at: string;
+}
+
+export interface TeamInvite {
+  id: string;
+  email: string;
+  role: 'admin' | 'manager' | 'staff' | 'viewer';
+  expires_at: string;
+  created_at: string;
+  invited_by_name: string | null;
+}
+
+// ---- 2FA (TOTP) enrollment --------------------------------------------------
+export interface MfaSetupResponse {
+  secret: string;
+  otpauthUri: string;
+  qrDataUri: string;
+}
+
+export interface MfaConfirmResponse {
+  ok: true;
+  recoveryCodes: string[]; // shown once, never retrievable again
 }
 
 export interface GrowFallbackDraft {

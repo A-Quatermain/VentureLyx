@@ -44,22 +44,36 @@ A brand-new business's creator is automatically its owner.
 
 ### Invite a teammate
 
-Inviting teammates by email, with a role attached, is built on the
-back end but doesn't have a page in the app yet — there's no **Invite**
-button in Settings today. If you need someone added to your business,
-contact support in the meantime.
+Go to **Settings → Team**. Admins and owners see an **Invite a
+teammate** box — enter their email, pick a role (admin, manager, staff,
+or viewer; owner isn't a role you can hand out this way), and send. They
+get an email with a link that's good for 7 days and works once.
 
 ### Accept an invite
 
-If someone invites you, you'll get an email with a link. Open it — if
-you already have a Venturelyx account with that email, you just confirm
-and you're in. If you don't, set a name and password first, then you're
-added straight to that business at the role you were invited with.
+Open the link from the invite email. If you already have a Venturelyx
+account with that email, you just confirm and you're in. If you don't,
+set a name and password first, then you're added straight to that
+business at the role you were invited with.
 
 ### Change someone's role
 
-There's no in-app screen for changing an existing teammate's role yet.
-Contact support if you need someone's role changed.
+On **Settings → Team**, admins and owners can change a member's role
+right from the member list — pick a new role from the dropdown next to
+their name. You can't change your own role this way, and only another
+owner can change an owner's role.
+
+### Resend or cancel a pending invite
+
+Still on **Settings → Team**, under **Pending invites**: **Resend**
+sends a fresh link (and a fresh 7-day clock); **Revoke** cancels it —
+the old link stops working immediately.
+
+### Remove someone from the team
+
+From the member list on **Settings → Team**, admins and owners can
+remove anyone except themselves. An org always needs at least one
+owner, so the last remaining owner can't be removed or demoted.
 
 ## Common problems
 
@@ -67,5 +81,10 @@ Contact support if you need someone's role changed.
 a lower role than they are. Ask your business's owner or an admin to
 raise your role if you need it.
 
-**I can't find an "Invite teammate" button.** That part of the product
-isn't built yet — see "Invite a teammate" above.
+**I can't change or remove an owner.** Only another owner can do that,
+and the last owner on an org can never be removed or demoted — someone
+always needs to hold that role.
+
+**The invite says it's invalid or expired.** Invite links expire after
+7 days and only work once. Ask whoever invited you to resend it from
+Settings → Team.
