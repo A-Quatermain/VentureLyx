@@ -24,7 +24,9 @@
  * alongside checkout, never as a subscription item, so it never shows up in
  * sub.items.data and has nothing to map.
  */
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Querier } from './db.js';
+import { HttpError } from '../plugins/context.js';
 
 export const BILLABLE_MODULES = ['operate', 'scaleseo', 'grow', 'ai_team', 'reviews'] as const;
 export type BillableModule = (typeof BILLABLE_MODULES)[number];
@@ -100,4 +102,24 @@ export async function syncEntitlements(
   }
 
   await q.exec(`UPDATE organizations SET modules = $2, updated_at = now() WHERE id = $1`, [orgId, JSON.stringify(next)]);
+}
+
+/**
+ * Grow sending stays blocked during a trial regardless of tier
+ * (docs/specs/trial-plan.md) — explicit and defensive, not just "Grow
+ * isn't in this tier's module list," since Launch & Growth/Founding DO
+ * include Grow. Same attachment point as moduleGate: `app.addHook(
+ * 'preHandler', requireGrowNotTrialing)` right after `moduleGate('grow',
+ * false)` in routes/grow.ts.
+ */
+export async function requireGrowNotTrialing(req: FastifyRequest, _reply: FastifyReply): Promise<void> {
+  if (!req.ctx.orgId) return;
+  const sub = await req.db((q) =>
+    q.one<{ status: string }>(`SELECT status FROM billing_subscriptions WHERE org_id = $1`, [req.ctx.orgId]),
+  );
+  if (sub?.status === 'trialing') {
+    throw new HttpError(
+      402, 'Grow isn\'t available during your trial — it unlocks once your first payment goes through.', 'trial_grow_blocked',
+    );
+  }
 }

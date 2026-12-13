@@ -5,12 +5,15 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Gauge, Kanban, MagnifyingGlass, Compass, Package, TrendUp, Robot, Lock,
-  Buildings, List, X, Star, Gear, Question,
+  Buildings, List, X, Star, Gear, Question, Warning,
 } from '@phosphor-icons/react';
-import type { Organization } from '@/lib/types';
+import type { Organization, BillingStatus } from '@/lib/types';
+import { useApi } from '@/lib/useApi';
+import { apiFetch, ApiError } from '@/lib/api';
 import { OrgSwitcher } from '@/components/OrgSwitcher';
 import { SignOutButton } from '@/components/SignOutButton';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { Button } from '@/components/ui/Button';
 
 // Command Center, then all six lifecycle modules in order, then Reviews
 // (real and functional, just not one of the official six) and Settings.
@@ -146,6 +149,57 @@ function SidebarNav({ pathname, orgModules }: { pathname: string; orgModules: Re
   );
 }
 
+// docs/specs/trial-plan.md: a failed first charge locks the org
+// immediately — data kept 30 days, but nothing else in the app is usable
+// until the card is fixed. Settings stays reachable (same split as the
+// backend's own requireProvisioned, which never gates routes/settings.ts)
+// so the owner can actually get to the "Manage billing" button there;
+// everywhere else gets this takeover instead of the normal page.
+function LockedScreen() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function openPortal() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { url } = await apiFetch<{ url: string }>('/billing/portal', { method: 'POST', body: JSON.stringify({}) });
+      window.location.href = url;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not reach billing.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-center">
+      <Warning size={40} weight="duotone" className="text-destructive" />
+      <h1 className="mt-4 font-display text-xl font-bold tracking-tight">Your trial's first payment didn't go through</h1>
+      <p className="mt-2 max-w-md text-sm text-muted-foreground">
+        Update your card to pick up right where you left off — your data is safe and waiting.
+      </p>
+      <Button onClick={openPortal} disabled={busy} className="mt-6">
+        {busy ? 'Opening billing…' : 'Update payment method'}
+      </Button>
+      {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
+      <Link href="/settings" className="mt-4 text-sm font-medium text-primary hover:underline">
+        Or go to Settings →
+      </Link>
+    </div>
+  );
+}
+
+function TrialBanner({ daysLeft }: { daysLeft: number }) {
+  return (
+    <Link
+      href="/settings"
+      className="hidden items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-medium text-primary hover:bg-primary/20 sm:flex"
+    >
+      {daysLeft === 0 ? 'Last day of your trial' : `${daysLeft} day${daysLeft === 1 ? '' : 's'} left in trial`}
+    </Link>
+  );
+}
+
 export function AppShell({
   organizations,
   currentOrgId,
@@ -161,6 +215,11 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const { data: billing } = useApi<BillingStatus>('/billing/status');
+
+  if (billing?.locked && !pathname.startsWith('/settings')) {
+    return <LockedScreen />;
+  }
 
   return (
     <div className="flex min-h-screen bg-background text-foreground">
@@ -196,6 +255,7 @@ export function AppShell({
             <OrgSwitcher organizations={organizations} currentOrgId={currentOrgId} />
           </div>
           <div className="flex items-center gap-2">
+            {billing?.trialDaysLeft != null && <TrialBanner daysLeft={billing.trialDaysLeft} />}
             <Link
               href={helpHrefFor(pathname)}
               aria-label="Help"

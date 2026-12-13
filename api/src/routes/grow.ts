@@ -18,6 +18,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit, decryptSecret, encryptSecret } from '../lib/auth.js';
 import { moduleGate } from '../lib/moduleAccess.js';
+import { requireGrowNotTrialing } from '../lib/billingEntitlements.js';
 import {
   CAP_MESSAGE, logAiUsage, resolveAIContext, staticEvents, streamAI, streamEventsToSSE,
 } from '../lib/ai.js';
@@ -593,6 +594,10 @@ export default async function growRoutes(app: FastifyInstance) {
   // queue or send mail.
   app.addHook('preHandler', requireProvisioned);
   app.addHook('preHandler', moduleGate('grow', false));
+  // Defensive, independent of whatever modules.grow says — a trial on a
+  // tier that includes Grow still can't send. See requireGrowNotTrialing's
+  // own header.
+  app.addHook('preHandler', requireGrowNotTrialing);
 
   // ---- Campaigns ------------------------------------------------------------
 

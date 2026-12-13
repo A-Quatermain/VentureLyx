@@ -84,7 +84,16 @@ const MAX_ATTEMPTS = 3;
 // without this, toggling Grow off in the admin console would stop new API
 // calls but not the already-running planner/sender loops from continuing
 // to queue and send real mail for that org.
-const GROW_ENABLED = `(o.modules->>'grow')::boolean IS DISTINCT FROM false`;
+// Trial clause: docs/specs/trial-plan.md — Grow sending stays blocked
+// during a trial regardless of tier, defensively (not just "Grow isn't
+// in this tier's module list," since a trial can be on a tier that
+// includes it). Same NOT EXISTS shape repeated nowhere else in this
+// worker, bolted onto the one shared fragment every org-selection query
+// below already uses, same reasoning as GROW_ENABLED's own comment —
+// this worker runs outside the HTTP API, so routes/grow.ts's own
+// requireGrowNotTrialing preHandler never sees these loops either.
+const GROW_NOT_TRIALING = `NOT EXISTS (SELECT 1 FROM billing_subscriptions bs WHERE bs.org_id = o.id AND bs.status = 'trialing')`;
+const GROW_ENABLED = `(o.modules->>'grow')::boolean IS DISTINCT FROM false AND ${GROW_NOT_TRIALING}`;
 
 async function orgIdsWithRunningCampaigns(): Promise<string[]> {
   const rows = await withPlatform((q) =>

@@ -1,7 +1,10 @@
 # Venturelyx — 7-day trial on the Platform tier (design)
 
-DESIGN ONLY — nothing in this document has been built. Grounded in what
-already exists in the codebase today; no code changes accompany it.
+BUILT. `trial_period_days: 7` on checkout, the Grow block, the trial AI
+cap, the day-8 lock/unlock branch, the 30-day retention sweep, and the
+header trial banner are all live — see routes/billing.ts,
+lib/billingEntitlements.ts, plugins/context.ts, worker/growWorker.ts,
+scripts/sweepLockedOrgs.ts, and web/src/components/AppShell.tsx.
 
 ## Trial mechanics (Stripe side)
 

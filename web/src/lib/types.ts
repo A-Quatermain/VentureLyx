@@ -727,6 +727,9 @@ export interface BillingSubscription {
 
 export interface BillingStatus {
   subscription: BillingSubscription | null;
+  trialDaysLeft: number | null;
+  locked: boolean;
+  lockedAt: string | null;
 }
 
 export interface GscStatus {

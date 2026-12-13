@@ -21,11 +21,18 @@ import {
 // treated identically — db/migrations's setup.ts onboarding checklist is
 // itself the "authenticated onboarding area" the brief asked to keep
 // reachable, so there's no narrower tier to carve out yet.
-export type AccessTier = 'pre_payment' | 'onboarding' | 'full';
+// 'locked' repurposes organizations.status='paused' (defined in the
+// app.org_status enum, unused anywhere else today) rather than adding a
+// new enum value — see docs/specs/trial-plan.md: a trial's first-ever
+// charge failing locks the org immediately, distinct from the
+// pre-payment gate below (that one is admin-togglable and off by
+// default; this one is a real, always-on safety mechanism).
+export type AccessTier = 'pre_payment' | 'locked' | 'onboarding' | 'full';
 
 function tierForStatus(status: string | null): AccessTier {
   if (status === 'prospect') return 'pre_payment';
-  return 'full'; // onboarding/active/paused/churned — see module comment
+  if (status === 'paused') return 'locked';
+  return 'full'; // onboarding/active/churned — see module comment
 }
 
 declare module 'fastify' {
@@ -119,6 +126,15 @@ export async function isSignupsPaused(): Promise<boolean> {
  */
 export async function requireProvisioned(req: FastifyRequest, _reply: FastifyReply): Promise<void> {
   if (req.ctx.isStaff || !req.ctx.orgId) return;
+  // Unconditional, unlike the pre-payment gate below — a trial's first
+  // charge failing must lock real customer data regardless of the
+  // prospect-era payment_gate_enabled toggle, which exists only to keep
+  // never-paid orgs unlocked while the app itself was still being built.
+  if (req.accessTier === 'locked') {
+    throw new HttpError(
+      402, 'Your trial\'s first payment didn\'t go through. Update your card to keep using Venturelyx.', 'trial_payment_failed',
+    );
+  }
   if (!(await isPaymentGateEnabled())) return;
   if (req.accessTier === 'pre_payment') {
     throw new HttpError(403, 'Finish setting up and paying for your plan to access this.', 'payment_required');

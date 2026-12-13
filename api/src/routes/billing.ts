@@ -30,6 +30,12 @@ import { billingReceiptEmail, billingPaymentFailedEmail, onboardingWelcomeEmail 
 const APP_BASE_URL = process.env.APP_BASE_URL ?? 'https://app.venturelyx.com';
 const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
+// docs/specs/trial-plan.md's "propose a number" — conservative enough
+// that a trial can't run up a real bill before day 8, generous enough to
+// actually try the AI features the tier being trialed includes. Raising
+// it is the same Settings -> AI control every paying org already has.
+const TRIAL_AI_SPEND_CAP = 5;
+
 /** Re-fetches the subscription fresh from Stripe (expanded, so every item's
  *  price.lookup_key is present) rather than trusting the webhook payload's
  *  own snapshot — correctness over saving one API call, and this is called
@@ -66,24 +72,71 @@ async function syncSubscriptionFromStripe(stripeSubscriptionId: string): Promise
   const cancelAt = sub.cancel_at;
 
   await withTenant({ orgId, userId: null, isStaff: false }, async (q) => {
+    // Read before the upsert below overwrites it — this is the one
+    // signal that tells a first-ever post-trial charge failure (lock
+    // immediately) apart from a renewal failure on a subscription that
+    // has billed successfully before (today's past_due grace period,
+    // unchanged). Both report the identical Stripe status.
+    const existing = await q.one<{ ever_active_at: string | null }>(
+      `SELECT ever_active_at FROM billing_subscriptions WHERE org_id = $1`, [orgId],
+    );
+    const everActiveBefore = existing?.ever_active_at != null;
+
     await q.exec(
       `INSERT INTO billing_subscriptions
-         (org_id, stripe_subscription_id, status, price_lookup_keys, current_period_end, cancel_at)
-       VALUES ($1,$2,$3,$4,$5,$6)
+         (org_id, stripe_subscription_id, status, price_lookup_keys, current_period_end, cancel_at, ever_active_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT (org_id) DO UPDATE SET
          stripe_subscription_id = EXCLUDED.stripe_subscription_id,
          status = EXCLUDED.status,
          price_lookup_keys = EXCLUDED.price_lookup_keys,
          current_period_end = EXCLUDED.current_period_end,
          cancel_at = EXCLUDED.cancel_at,
+         ever_active_at = COALESCE(billing_subscriptions.ever_active_at, EXCLUDED.ever_active_at),
          updated_at = now()`,
       [
         orgId, sub.id, sub.status, lookupKeys,
         periodEnd ? new Date(periodEnd * 1000) : null,
         cancelAt ? new Date(cancelAt * 1000) : null,
+        sub.status === 'active' ? new Date() : null,
       ],
     );
     await syncEntitlements(q, orgId, sub.status, lookupKeys);
+
+    // Conservative AI allowance for the trial window
+    // (docs/specs/trial-plan.md) — one write the moment a trial starts,
+    // reusing organizations.settings.ai_spend_cap_monthly's existing
+    // spend-cap enforcement (lib/ai.ts) rather than any new check. Only
+    // fills it in if nothing's set yet — never stomps a cap an admin
+    // already chose (irrelevant in practice for a brand-new org's very
+    // first subscription, but still the correct guard).
+    if (sub.status === 'trialing') {
+      const current = await q.one<{ settings: Record<string, unknown> | null }>(
+        `SELECT settings FROM organizations WHERE id = $1`, [orgId],
+      );
+      if (typeof current?.settings?.ai_spend_cap_monthly !== 'number') {
+        const merged = { ...(current?.settings ?? {}), ai_spend_cap_monthly: TRIAL_AI_SPEND_CAP };
+        await q.exec(`UPDATE organizations SET settings = $1 WHERE id = $2`, [JSON.stringify(merged), orgId]);
+      }
+    }
+
+    // First-ever charge failing right out of trial: lock immediately,
+    // no grace period — a deliberate departure from the past_due
+    // philosophy that otherwise applies to every renewal. A later
+    // successful charge (card fixed, Stripe recovered) unlocks.
+    if (!everActiveBefore && (sub.status === 'past_due' || sub.status === 'unpaid' || sub.status === 'canceled' || sub.status === 'incomplete_expired')) {
+      await q.exec(
+        `UPDATE organizations SET status = 'paused', locked_at = COALESCE(locked_at, now()), updated_at = now()
+          WHERE id = $1 AND status <> 'paused'`,
+        [orgId],
+      );
+    } else if (sub.status === 'active') {
+      await q.exec(
+        `UPDATE organizations SET status = 'onboarding', locked_at = NULL, updated_at = now()
+          WHERE id = $1 AND status = 'paused'`,
+        [orgId],
+      );
+    }
 
     // Conversion: the one place a prospect org ever becomes a real
     // customer. Guarded on org.status itself (not on event type) so this
@@ -219,12 +272,28 @@ export default async function billingRoutes(app: FastifyInstance) {
     const orgId = req.ctx.orgId!;
 
     return req.db(async (q) => {
-      const subscription = await q.one(
-        `SELECT status, price_lookup_keys, current_period_end, cancel_at
-           FROM billing_subscriptions WHERE org_id = $1`,
-        [orgId],
-      );
-      return { subscription };
+      const [subscription, org] = await Promise.all([
+        q.one(
+          `SELECT status, price_lookup_keys, current_period_end, cancel_at
+             FROM billing_subscriptions WHERE org_id = $1`,
+          [orgId],
+        ),
+        q.one<{ status: string; locked_at: string | null }>(
+          `SELECT status, locked_at FROM organizations WHERE id = $1`, [orgId],
+        ),
+      ]);
+      // trialDaysLeft reuses current_period_end — during a trial that IS
+      // the trial's end moment (the first billing period is the trial
+      // itself), so no separate trial_end column was needed.
+      const trialDaysLeft = subscription?.status === 'trialing' && subscription.current_period_end
+        ? Math.max(0, Math.ceil((new Date(subscription.current_period_end).getTime() - Date.now()) / 86_400_000))
+        : null;
+      return {
+        subscription,
+        trialDaysLeft,
+        locked: org?.status === 'paused',
+        lockedAt: org?.locked_at ?? null,
+      };
     });
   });
 
@@ -255,12 +324,22 @@ export default async function billingRoutes(app: FastifyInstance) {
         [orgId],
       );
 
+      // 7-day trial, card required (Stripe Checkout's default for
+      // mode:'subscription' — collected unless payment_method_collection
+      // is explicitly set to 'if_required', which this isn't). Only
+      // platform_monthly — the one tier actually sold through this
+      // self-serve checkout; Growth Partner/Launch & Growth/Founding are
+      // sales-assisted (see BillingCard's own copy on the Settings page)
+      // and were never meant to get a trial here.
+      const trialDays = lookupKeys.includes('platform_monthly') ? 7 : undefined;
+
       const session = await stripe.checkout.sessions.create({
         mode: 'subscription',
         customer: customerId,
         line_items: prices.map((p) => ({ price: p.id, quantity: 1 })),
         allow_promotion_codes: true,
         subscription_data: {
+          ...(trialDays ? { trial_period_days: trialDays } : {}),
           metadata: {
             org_id: orgId,
             ...(deal ? { deal_id: deal.id, plan_key: lookupKeys[0]!.replace(/_monthly$/, '') } : {}),

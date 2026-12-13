@@ -9,7 +9,13 @@ import { BusinessProfileForm, type BusinessProfileValues } from '@/components/Bu
 import { ServiceAreaForm, BLANK_SERVICE_AREA, realCities, type ServiceAreaValues } from '@/components/ServiceAreaForm';
 import { VideoHero } from '@/components/VideoHero';
 
-type Step = 'form' | 'crawling' | 'done' | 'memory';
+type Step = 'form' | 'crawling' | 'done' | 'memory' | 'checklist';
+
+interface ChecklistStatus {
+  websiteFormConnected: boolean;
+  scaleSeoSiteAdded: boolean;
+  leadSourceAreaPicked: boolean;
+}
 
 const MEMORY_FIELD_ORDER = [
   'ideal_customers', 'voice_tone', 'pricing_notes', 'services_pricing',
@@ -79,6 +85,8 @@ export default function OnboardingPage() {
   const [health, setHealth] = useState<number | null>(null);
   const [memoryFields, setMemoryFields] = useState<MemoryFields | null>(null);
   const [memorySaving, setMemorySaving] = useState(false);
+  const [checklist, setChecklist] = useState<ChecklistStatus | null>(null);
+  const [finishing, setFinishing] = useState(false);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -180,10 +188,21 @@ export default function OnboardingPage() {
     if (step !== 'done') return;
     const t = setTimeout(() => {
       if (memoryFields) setStep('memory');
-      else router.push('/home');
+      else goToChecklist();
     }, 1500);
     return () => clearTimeout(t);
-  }, [step, router, memoryFields]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, memoryFields]);
+
+  async function goToChecklist() {
+    try {
+      const status = await apiFetch<{ checklist: ChecklistStatus }>('/onboarding/status');
+      setChecklist(status.checklist);
+    } catch {
+      setChecklist({ websiteFormConnected: false, scaleSeoSiteAdded: false, leadSourceAreaPicked: false });
+    }
+    setStep('checklist');
+  }
 
   async function onContinueFromMemory() {
     setMemorySaving(true);
@@ -191,6 +210,18 @@ export default function OnboardingPage() {
       await apiFetch('/company-memory', { method: 'PUT', body: JSON.stringify(memoryFields ?? {}) });
     } catch {
       // Best-effort — the owner can always fix this in Settings afterward.
+    } finally {
+      setMemorySaving(false);
+      await goToChecklist();
+    }
+  }
+
+  async function onFinishOnboarding() {
+    setFinishing(true);
+    try {
+      await apiFetch('/onboarding/dismiss', { method: 'POST' });
+    } catch {
+      // Best-effort — worst case the checklist just shows again next time.
     } finally {
       router.push('/home');
     }
@@ -225,7 +256,7 @@ export default function OnboardingPage() {
           </>
         )}
         <button
-          onClick={() => (memoryFields ? setStep('memory') : router.push('/home'))}
+          onClick={() => (memoryFields ? setStep('memory') : goToChecklist())}
           className="mt-6 text-sm font-medium text-primary hover:underline"
         >
           {step === 'done' ? 'Continue →' : 'Skip for now →'}
@@ -255,9 +286,63 @@ export default function OnboardingPage() {
             ))}
           </div>
 
-          <Button onClick={onContinueFromMemory} disabled={memorySaving} className="mt-6 w-full">
-            {memorySaving ? 'Saving…' : 'Continue'}
-          </Button>
+          <div className="mt-6 flex items-center gap-4">
+            <Button onClick={onContinueFromMemory} disabled={memorySaving} className="flex-1">
+              {memorySaving ? 'Saving…' : 'Continue'}
+            </Button>
+            <button
+              onClick={goToChecklist}
+              disabled={memorySaving}
+              className="text-sm font-medium text-muted-foreground hover:underline"
+            >
+              Skip for now
+            </button>
+          </div>
+        </div>
+      </OnboardingLayout>
+    );
+  }
+
+  if (step === 'checklist') {
+    const items: Array<{ key: keyof ChecklistStatus; label: string; href: string; done: boolean }> = [
+      {
+        key: 'websiteFormConnected', label: 'Connect your website form to Operate',
+        href: '/settings', done: checklist?.websiteFormConnected ?? false,
+      },
+      {
+        key: 'scaleSeoSiteAdded', label: 'Add your site to ScaleSEO',
+        href: '/scaleseo', done: checklist?.scaleSeoSiteAdded ?? false,
+      },
+      {
+        key: 'leadSourceAreaPicked', label: 'Pick your LeadSource area',
+        href: '/source', done: checklist?.leadSourceAreaPicked ?? false,
+      },
+    ];
+    return (
+      <OnboardingLayout wide>
+        <div className="text-left">
+          <p className="font-display text-lg font-bold tracking-tight lg:hidden">Venturelyx</p>
+          <h2 className="mt-1 font-display text-2xl font-bold tracking-tight">A few things to finish when you can</h2>
+          <p className="mt-1 text-sm text-muted-foreground">None of this blocks you — skip it and come back anytime from each module.</p>
+
+          <div className="mt-6 space-y-2">
+            {items.map((item) => (
+              <a
+                key={item.key}
+                href={item.href}
+                className={`flex items-center justify-between rounded-lg border border-border px-4 py-3 text-sm transition-colors hover:bg-muted ${item.done ? 'opacity-60' : ''}`}
+              >
+                <span>{item.label}</span>
+                <span className={item.done ? 'text-success' : 'text-muted-foreground'}>{item.done ? 'Done ✓' : '→'}</span>
+              </a>
+            ))}
+          </div>
+
+          <div className="mt-6 flex items-center gap-4">
+            <Button onClick={onFinishOnboarding} disabled={finishing} className="flex-1">
+              {finishing ? 'Finishing…' : 'Go to Command Center'}
+            </Button>
+          </div>
         </div>
       </OnboardingLayout>
     );

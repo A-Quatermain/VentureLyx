@@ -7,6 +7,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../lib/auth.js';
+import { slugify } from '../lib/slug.js';
 import { HttpError, requireProvisioned } from '../plugins/context.js';
 import {
   MEMORY_FIELDS, getCompanyMemory, saveOwnerEdit, directFillFromOnboarding,
@@ -213,6 +214,43 @@ export default async function companyMemoryRoutes(app: FastifyInstance) {
         diff: { url, fields: Object.keys(fields) },
       });
       return saved;
+    });
+
+    // Reuses the same real crawl pipeline Growth Scan's own self-service
+    // signup kicks off (routes/growthScans.ts) — an INSERT into
+    // seo_sites plus the same seo.crawl job_queue entry, picked up by the
+    // SEO worker on its normal schedule. Fire-and-forget: the review
+    // screen that follows doesn't wait on it, and the starter checklist's
+    // "add a ScaleSEO site" step reads straight off seo_sites existing,
+    // so this one action does double duty. Only ever runs once — skipped
+    // outright if the org already has a site (a second paste-URL run is
+    // impossible anyway, since directFillFromOnboarding above already
+    // refused if memory exists, but an org that somehow added a site by
+    // hand first must not get a second, unwanted one here).
+    await req.db(async (q) => {
+      const existingSite = await q.one(`SELECT 1 FROM seo_sites WHERE org_id = $1`, [orgId]);
+      if (existingSite) return;
+
+      let host: string;
+      try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { host = url; }
+      const baseSlug = slugify(host) || 'site';
+      let key = baseSlug;
+      if (await q.one(`SELECT 1 FROM seo_sites WHERE org_id = $1 AND key = $2`, [orgId, key])) {
+        key = `${baseSlug}-${Math.random().toString(36).slice(2, 7)}`;
+      }
+
+      const site = await q.one<{ id: string }>(
+        `INSERT INTO seo_sites (org_id, key, name, url, enabled, is_primary)
+         VALUES ($1,$2,$3,$4,true,true) RETURNING id`,
+        [orgId, key, host, url],
+      );
+      await q.exec(
+        `INSERT INTO job_queue (org_id, kind, payload, dedupe_key, priority)
+         VALUES ($1,'seo.crawl', jsonb_build_object('site_id',$2::text,'trigger','onboarding'),
+                 'seo.crawl:' || $2::text, 50)
+         ON CONFLICT DO NOTHING`,
+        [orgId, site!.id],
+      );
     });
 
     return row;
