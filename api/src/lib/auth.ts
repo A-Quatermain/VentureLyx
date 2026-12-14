@@ -66,8 +66,16 @@ export function sessionCookieOptions() {
   return {
     httpOnly: true,
     sameSite: 'lax' as const,
-    secure: process.env.NODE_ENV === 'production',
-    domain: process.env.COOKIE_DOMAIN ?? '.venturelyx.com',
+    // Driven by the actual origin's protocol, not NODE_ENV — a Secure
+    // cookie is never sent back over plain HTTP, and the LAN-only staging
+    // stack (infra/staging/) is deliberately NODE_ENV=production but
+    // HTTP-only, with no TLS in front of it.
+    secure: (process.env.APP_BASE_URL ?? 'https://app.venturelyx.com').startsWith('https://'),
+    // No fallback to the prod domain here — docker-compose.app.yml always
+    // sets this explicitly for the real deployment. Unset (staging, a bare
+    // LAN IP) means omitted entirely: a Domain attribute isn't valid for
+    // an IP address, so this must be a host-only cookie there instead.
+    domain: process.env.COOKIE_DOMAIN || undefined,
     path: '/',
     maxAge: SESSION_TTL_DAYS * 86_400,
   };

@@ -1,6 +1,7 @@
 # secrets — never commit
 infra/.env
 infra/*.env
+infra/staging/.env
 secrets/
 *.pem
 *.key

@@ -14,9 +14,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE="$ROOT/infra/docker-compose.data.yml"
-ENVFILE="$ROOT/infra/.env"
 MIGDIR="$ROOT/db/migrations"
-CONTAINER="vx-postgres"
+# Overridable so the same schema can be applied to the staging stack
+# (infra/staging/) without a second copy of this script — e.g.
+#   ENVFILE=infra/staging/.env CONTAINER=vx-staging-postgres ./scripts/migrate.sh
+: "${ENVFILE:=$ROOT/infra/.env}"
+: "${CONTAINER:=vx-postgres}"
 
 [ -f "$ENVFILE" ] || { echo "FATAL: $ENVFILE not found. Copy .env.example first."; exit 1; }
 set -a; . "$ENVFILE"; set +a
