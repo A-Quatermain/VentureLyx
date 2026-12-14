@@ -91,8 +91,13 @@ services:
     # worker is api/src/worker/growWorker.ts, built into the same dist/ and
     # sharing every lib/ it needs (db.ts, auth.ts, growTemplate.ts,
     # growScheduler.ts) rather than a separate package to keep in sync.
+    # Context/dockerfile must match docker-compose.app.yml's api service
+    # exactly — api/Dockerfile's COPY paths (api/package.json, docs/help,
+    # ...) assume a repo-root context, not ../api; a `--build` here with
+    # the old ../api context fails outright (docs/help not found).
     build:
-      context: ../api
+      context: ..
+      dockerfile: api/Dockerfile
     image: venturelyx/api:latest
     container_name: vx-grow-worker
     command: ["node", "dist/worker/growWorker.js"]
