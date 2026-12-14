@@ -1775,6 +1775,7 @@ export interface CronHealthEntry {
   last_attempt_at: string | null;
   last_success_at: string | null;
   last_error: string | null;
+  last_detail: string | null;
   is_stale: boolean;
 }
 

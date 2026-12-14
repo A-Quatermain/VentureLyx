@@ -89,6 +89,7 @@ export default async function adminRoutes(app: FastifyInstance) {
   const CRON_EXPECTED_CADENCE_HOURS: Record<string, number> = {
     leadsource_due: 26, // fires daily; +2h buffer past the usual 24
     leadsource_quarterly_due: 2200, // fires ~every 90 days; +~3 day buffer
+    sweep_locked_orgs: 26, // fires daily; +2h buffer past the usual 24
   };
 
   app.get('/admin/cron-health', async (req, reply) => {
@@ -97,13 +98,14 @@ export default async function adminRoutes(app: FastifyInstance) {
     return withPlatform(async (q) => {
       await auditAdmin(q, req, 'admin.cron_health.view');
       const rows = await q.rows<{
-        job_name: string; last_attempt_at: string | null; last_success_at: string | null; last_error: string | null;
-      }>(`SELECT job_name, last_attempt_at, last_success_at, last_error FROM cron_health ORDER BY job_name`);
+        job_name: string; last_attempt_at: string | null; last_success_at: string | null;
+        last_error: string | null; last_detail: string | null;
+      }>(`SELECT job_name, last_attempt_at, last_success_at, last_error, last_detail FROM cron_health ORDER BY job_name`);
 
       const seen = new Set(rows.map((r) => r.job_name));
       const missing = Object.keys(CRON_EXPECTED_CADENCE_HOURS)
         .filter((name) => !seen.has(name))
-        .map((job_name) => ({ job_name, last_attempt_at: null, last_success_at: null, last_error: null }));
+        .map((job_name) => ({ job_name, last_attempt_at: null, last_success_at: null, last_error: null, last_detail: null }));
 
       return [...rows, ...missing].map((r) => {
         const cadenceHours = CRON_EXPECTED_CADENCE_HOURS[r.job_name] ?? 26;

@@ -16,6 +16,7 @@ const TILES = [
 const JOB_LABEL: Record<string, string> = {
   leadsource_due: 'LeadSource daily ingest',
   leadsource_quarterly_due: 'LeadSource quarterly backfill',
+  sweep_locked_orgs: 'Locked-org retention sweep',
 };
 
 function timeAgo(iso: string | null): string {
@@ -48,6 +49,7 @@ function CronHealthCard() {
                 <p className="text-xs text-muted-foreground">
                   last attempt {timeAgo(e.last_attempt_at)} · last success {timeAgo(e.last_success_at)}
                   {e.last_error && <span className="text-destructive"> · {e.last_error.slice(0, 80)}</span>}
+                  {!e.last_error && e.last_detail && <span> · {e.last_detail.slice(0, 120)}</span>}
                 </p>
               </div>
               <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${e.is_stale || e.last_error ? 'bg-destructive/10 text-destructive' : 'bg-success/10 text-success'}`}>
