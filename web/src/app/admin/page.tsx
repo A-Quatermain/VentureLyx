@@ -5,7 +5,9 @@ import { Users, Buildings, ListChecks, Warning, CheckCircle } from '@phosphor-ic
 import { useApi } from '@/lib/useApi';
 import { PageHeader } from '@/components/Primitives';
 import { Card } from '@/components/ui/Card';
-import type { AdminSummary, CronHealthEntry } from '@/lib/types';
+import type { AdminSummary, CronHealthResponse } from '@/lib/types';
+
+const DISK_WARN_PERCENT = 80;
 
 const TILES = [
   { key: 'userCount', label: 'Users', icon: Users, href: '/admin/users' },
@@ -29,8 +31,9 @@ function timeAgo(iso: string | null): string {
 }
 
 function CronHealthCard() {
-  const { data, isLoading } = useApi<CronHealthEntry[]>('/admin/cron-health');
-  const anyStale = data?.some((e) => e.is_stale || e.last_error);
+  const { data, isLoading } = useApi<CronHealthResponse>('/admin/cron-health');
+  const diskHigh = (data?.diskUsagePercent ?? 0) > DISK_WARN_PERCENT;
+  const anyStale = diskHigh || data?.jobs.some((e) => e.is_stale || e.last_error);
 
   return (
     <Card className="p-6">
@@ -42,7 +45,13 @@ function CronHealthCard() {
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : (
         <div className="space-y-2">
-          {data.map((e) => (
+          <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm">
+            <p className="font-medium">Disk usage</p>
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${diskHigh ? 'bg-destructive/10 text-destructive' : 'bg-success/10 text-success'}`}>
+              {data.diskUsagePercent}% {diskHigh ? `(above ${DISK_WARN_PERCENT}%)` : ''}
+            </span>
+          </div>
+          {data.jobs.map((e) => (
             <div key={e.job_name} className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm">
               <div>
                 <p className="font-medium">{JOB_LABEL[e.job_name] ?? e.job_name}</p>

@@ -1779,6 +1779,11 @@ export interface CronHealthEntry {
   is_stale: boolean;
 }
 
+export interface CronHealthResponse {
+  jobs: CronHealthEntry[];
+  diskUsagePercent: number;
+}
+
 export interface AdminUser {
   id: string;
   email: string;

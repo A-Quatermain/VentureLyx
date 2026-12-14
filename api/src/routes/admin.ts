@@ -21,6 +21,7 @@
  * trail regardless of whether anything changed.
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { statfsSync } from 'node:fs';
 import { z } from 'zod';
 import { withPlatform, type Querier } from '../lib/db.js';
 import { requireStaffOrNotFound } from '../lib/staffGuard.js';
@@ -107,11 +108,21 @@ export default async function adminRoutes(app: FastifyInstance) {
         .filter((name) => !seen.has(name))
         .map((job_name) => ({ job_name, last_attempt_at: null, last_success_at: null, last_error: null, last_detail: null }));
 
-      return [...rows, ...missing].map((r) => {
+      const jobs = [...rows, ...missing].map((r) => {
         const cadenceHours = CRON_EXPECTED_CADENCE_HOURS[r.job_name] ?? 26;
         const ageHours = r.last_attempt_at ? (Date.now() - new Date(r.last_attempt_at).getTime()) / 3_600_000 : Infinity;
         return { ...r, is_stale: ageHours > cadenceHours };
       });
+
+      // statfsSync('/') inside this container reports the same underlying
+      // host disk (overlay2's storage lives on the host's own root
+      // filesystem, not a separately-sized volume) — confirmed directly
+      // against `df /` on acxnet07. No df binary dependency, no shell-out.
+      const disk = statfsSync('/');
+      const diskUsedBlocks = disk.blocks - disk.bfree;
+      const diskUsagePercent = Math.round((diskUsedBlocks / (diskUsedBlocks + disk.bavail)) * 1000) / 10;
+
+      return { jobs, diskUsagePercent };
     });
   });
 
