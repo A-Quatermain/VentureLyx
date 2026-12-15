@@ -42,6 +42,20 @@ function button(label: string, url: string): string {
   return `<a href="${url}" style="display:inline-block;background:${BRAND_COLOR};color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:8px;margin:16px 0;">${label}</a>`;
 }
 
+// Every other template here interpolates org-controlled strings (org
+// name, plan labels); the two lead templates below are the first to
+// interpolate a stranger's own form submission (name/message/contact
+// info from an org's own website visitor) straight into HTML, so this
+// is the first place that actually needs it.
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function passwordResetEmail(resetUrl: string): RenderedEmail {
   return {
     subject: 'Reset your Venturelyx password',
@@ -141,6 +155,41 @@ export function onboardingWelcomeEmail(orgName: string, setPasswordUrl: string):
       <p style="color:#6b7280;font-size:13px;">This link expires in 7 days.</p>
     `),
     text: `Payment confirmed — welcome to Venturelyx!\n\nSet your password to access your onboarding checklist for ${orgName}:\n\n${setPasswordUrl}\n\nThis link expires in 7 days.`,
+  };
+}
+
+// docs/specs/speed-to-lead.md's instant owner alert — name/source/message
+// are a stranger's own form submission, escaped before interpolation
+// (see escapeHtml's own comment above).
+export function leadOwnerAlertEmail(input: {
+  name: string; source: string; message: string | null; leadUrl: string;
+}): RenderedEmail {
+  const name = escapeHtml(input.name);
+  const source = escapeHtml(input.source);
+  const message = input.message ? escapeHtml(input.message) : null;
+  return {
+    subject: `New lead: ${input.name}`,
+    html: layout(`
+      <p><strong>${name}</strong> just came in via ${source}.</p>
+      ${message ? `<p style="background:#f4f4f7;border-radius:8px;padding:12px 16px;color:#374151;">${message}</p>` : ''}
+      ${button('View this lead', input.leadUrl)}
+      <p style="color:#6b7280;font-size:13px;">Fast responses convert best — most leads go cold after the first 15 minutes.</p>
+    `),
+    text: `${input.name} just came in via ${source}.\n\n${input.message ? `${input.message}\n\n` : ''}View this lead: ${input.leadUrl}\n\nFast responses convert best — most leads go cold after the first 15 minutes.`,
+  };
+}
+
+// The body is the org's own edited template with {{business_name}} etc.
+// already substituted server-side (routes/operateIntake.ts). Escaped and
+// newlines turned into <br> for the same reason the owner-alert template
+// escapes its input — not an XSS boundary here (an org admin already
+// controls their own outbound mail), but without it a literal "<" typed
+// as everyday text would render as a stray tag instead of itself.
+export function leadAutoReplyEmail(subject: string, body: string): RenderedEmail {
+  return {
+    subject,
+    html: layout(`<p>${escapeHtml(body).replace(/\n/g, '<br>')}</p>`),
+    text: body,
   };
 }
 

@@ -56,7 +56,8 @@ this route only. Exceeding it returns `429 rate_limited`.
   "phone": "string, up to 40 chars, optional",
   "reference": "string, 1–100 chars, required — the caller's own idempotency key",
   "stage": "string, up to 50 chars, optional — must be a valid stage key for this org's default pipeline",
-  "details": "object, optional — free-form key/value data, 8KB max serialized"
+  "details": "object, optional — free-form key/value data, 8KB max serialized",
+  "honeypot": "string, up to 200 chars, optional — see docs/specs/speed-to-lead.md"
 }
 ```
 
@@ -73,6 +74,10 @@ this route only. Exceeding it returns `429 rate_limited`.
 - **`stage`**, if given, must match a stage key in the org's default
   pipeline (`400 unknown_stage` otherwise). Omitted, it falls back to that
   pipeline's first stage.
+- **`honeypot`**, if non-empty, never blocks lead creation — it only
+  suppresses the speed-to-lead auto-reply for that one submission (the
+  owner alert still fires either way). An org's own site wires this to a
+  hidden form field real visitors never fill in. See docs/specs/speed-to-lead.md.
 
 ## Response
 

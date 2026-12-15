@@ -10,7 +10,7 @@ import { API_BASE } from '@/lib/config';
 import type {
   OrgProfile, AISettingsResponse, AIProviderPreference, AIFeature, AIModelOverride, AIProvider,
   ServiceArea, GscStatus, GrowSenderProfile, BillingStatus, GrowAlternateChannelSettings, GrowMailbox,
-  OperateIntakeKey, OperateIntakeKeyCreated, LeadSourceSettings, LeadSourceProviderKey,
+  OperateIntakeKey, OperateIntakeKeyCreated, LeadSourceSettings, LeadSourceProviderKey, LeadResponseSettings,
 } from '@/lib/types';
 import type { MeResponse } from '@/lib/types';
 import { PageHeader } from '@/components/Primitives';
@@ -44,6 +44,7 @@ const FEATURE_LABEL: Record<AIFeature, string> = {
 export default function SettingsPage() {
   const role = useRole();
   const canEdit = atLeast(role, 'admin');
+  const { data: org } = useApi<OrgProfile>(ORG_KEY);
 
   return (
     <div className="p-4">
@@ -66,6 +67,7 @@ export default function SettingsPage() {
         <LeadSourceSettingsCard canEdit={canEdit} />
         <LeadSourceProviderKeyCard />
         <OperateIntakeKeysCard canEdit={canEdit} />
+        <LeadResponseSettingsCard canEdit={canEdit} orgName={org?.name ?? 'your business'} />
         <GscCard canEdit={canEdit} />
         <AICard canEdit={canEdit} />
       </div>
@@ -1097,6 +1099,124 @@ function OperateIntakeKeysCard({ canEdit }: { canEdit: boolean }) {
             </div>
           ))}
         </div>
+      )}
+    </Card>
+  );
+}
+
+const LEAD_SETTINGS_KEY = '/settings/leads';
+
+// docs/specs/speed-to-lead.md
+function LeadResponseSettingsCard({ canEdit, orgName }: { canEdit: boolean; orgName: string }) {
+  const { data, isLoading } = useApi<LeadResponseSettings>(LEAD_SETTINGS_KEY);
+  const [draft, setDraft] = useState<LeadResponseSettings | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (data) setDraft(data);
+  }, [data]);
+
+  async function onSave() {
+    if (!draft) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await apiFetch(LEAD_SETTINGS_KEY, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          instantAlertsEnabled: draft.instantAlertsEnabled,
+          autoReplyEnabled: draft.autoReplyEnabled,
+          autoReplyTemplate: draft.autoReplyTemplate,
+        }),
+      });
+      await mutate(LEAD_SETTINGS_KEY);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 3000);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not save lead response settings.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center gap-2">
+        <ChartBar size={18} className="text-primary" />
+        <p className="font-display text-lg font-bold tracking-tight">Lead response</p>
+      </div>
+      <p className="mb-4 text-xs text-muted-foreground">
+        A new inbound lead from your website or Growth Scan goes cold fast — these control how quickly
+        you and your lead hear about it.
+      </p>
+      {isLoading || !draft ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : (
+        <fieldset disabled={!canEdit} className="contents">
+          <label className="flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
+            <span>
+              <span className="text-sm font-medium">Instant owner alert</span>
+              <span className="block text-xs text-muted-foreground">
+                Email the owner the moment a new lead comes in.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={draft.instantAlertsEnabled}
+              onChange={(e) => setDraft({ ...draft, instantAlertsEnabled: e.target.checked })}
+              className="h-5 w-5 shrink-0 rounded border-border accent-[hsl(var(--primary))]"
+            />
+          </label>
+
+          <label className="mt-3 flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
+            <span>
+              <span className="text-sm font-medium">Auto-reply to the lead</span>
+              <span className="block text-xs text-muted-foreground">
+                Send the lead a short confirmation by email. At most once per address per day.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={draft.autoReplyEnabled}
+              onChange={(e) => setDraft({ ...draft, autoReplyEnabled: e.target.checked })}
+              className="h-5 w-5 shrink-0 rounded border-border accent-[hsl(var(--primary))]"
+            />
+          </label>
+
+          {draft.autoReplyEnabled && (
+            <div className="mt-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Auto-reply template</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Use <code className="rounded bg-muted px-1 py-0.5 text-[11px]">{'{{business_name}}'}</code> anywhere
+                you want your business name inserted.
+              </p>
+              <textarea
+                value={draft.autoReplyTemplate}
+                onChange={(e) => setDraft({ ...draft, autoReplyTemplate: e.target.value })}
+                rows={4}
+                className="mt-2 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+              />
+              <div className="mt-2 rounded-lg bg-muted/50 p-3">
+                <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Preview</p>
+                <p className="mt-1 whitespace-pre-wrap text-sm text-foreground">
+                  {draft.autoReplyTemplate.replace(/\{\{\s*business_name\s*\}\}/g, orgName)}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {canEdit && (
+            <div className="mt-4 flex items-center gap-3">
+              <Button onClick={onSave} disabled={saving}>
+                {saving ? 'Saving…' : 'Save'}
+              </Button>
+              {saved && <span className="text-xs text-success">Saved</span>}
+            </div>
+          )}
+          {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
+        </fieldset>
       )}
     </Card>
   );

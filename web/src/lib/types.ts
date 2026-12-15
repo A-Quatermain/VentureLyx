@@ -133,6 +133,7 @@ export interface GrowthScoreBreakdown {
   visibility: number | null;
   reputation: number | null;
   sales: number | null;
+  leadResponse: number | null;
 }
 
 export interface SummaryResponse {
@@ -148,6 +149,10 @@ export interface SummaryResponse {
   expenses: { this_month: string };
   pipelineFunnel: PipelineFunnelStage[];
   growthScore: GrowthScoreBreakdown;
+  // docs/specs/speed-to-lead.md — the Next Best Action strings on the
+  // Command Center are built from these two numbers client-side, not a
+  // fixed string from the API, so they can carry a live link.
+  leadResponse: { medianMinutes: number | null; leadsWaitingOver15m: number };
 }
 
 export interface RevenueTrendPoint {
@@ -579,6 +584,8 @@ export interface Party {
   tags: string[];
   first_seen_at: string;
   last_activity_at: string | null;
+  first_response_at: string | null;
+  response_source: 'email_sent' | 'marked_contacted' | 'status_change' | 'sms_draft_opened' | null;
 }
 
 export interface PartyCampaign {
@@ -1332,6 +1339,13 @@ export interface OperateIntakeKeyCreated {
   key: string; // full raw key — present only in the create response, shown once
   key_prefix: string;
   label: string;
+}
+
+// docs/specs/speed-to-lead.md
+export interface LeadResponseSettings {
+  instantAlertsEnabled: boolean;
+  autoReplyEnabled: boolean;
+  autoReplyTemplate: string;
 }
 
 // ---- Team (members / invites) ---------------------------------------------

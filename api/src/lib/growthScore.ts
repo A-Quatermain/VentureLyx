@@ -4,20 +4,20 @@
  * Replaces the bug this exists to fix: the Growth Score tile in
  * web/src/app/(app)/home/page.tsx used to render summary.seo.health
  * directly — identical to the SEO Score tile right next to it, with no
- * reputation or sales signal in it at all. This blends three sub-scores
+ * reputation or sales signal in it at all. This blends four sub-scores
  * (0-100 each): Visibility (ScaleSEO), Reputation (Reviews), Sales
- * (Operate) — see routes/data.ts's GET /command/summary for where the
- * raw inputs are queried.
+ * (Operate), Lead response (Operate, docs/specs/speed-to-lead.md) — see
+ * routes/data.ts's GET /command/summary for where the raw inputs are
+ * queried.
  *
  * Module-aware: a dimension is included only if its module is enabled
  * for the org (organizations.modules — missing key means enabled, same
- * rule as lib/moduleAccess.ts). The 0.30/0.30/0.40 composite weights
- * renormalize across whichever dimensions are included, so an org
- * without e.g. the Reviews module isn't penalized for a module it
- * doesn't have. A module that IS enabled but has no data yet (e.g.
- * Reviews on, zero reviews) is NOT excluded — it's a real, low score
- * that should drag the composite down, same as it would for a human
- * looking at an empty Reviews tab.
+ * rule as lib/moduleAccess.ts). The composite weights renormalize across
+ * whichever dimensions are included, so an org without e.g. the Reviews
+ * module isn't penalized for a module it doesn't have. A module that IS
+ * enabled but has no data yet (e.g. Reviews on, zero reviews) is NOT
+ * excluded — it's a real, low score that should drag the composite
+ * down, same as it would for a human looking at an empty Reviews tab.
  */
 
 export type ModuleMap = Record<string, boolean> | null;
@@ -47,6 +47,15 @@ export interface GrowthScoreInputs {
   dealsWon: number;
   invoicedTotal: number;
   invoicedPaid: number;
+
+  // Lead response (Operate, docs/specs/speed-to-lead.md) — both over the
+  // trailing 30 days, same window as newLeads30d above. null median means
+  // no lead in that window has first_response_at set yet (not zero leads
+  // — see leadsRespondedIn30d, which distinguishes "no data" from "every
+  // response was instant").
+  medianResponseMinutes: number | null;
+  leadsRespondedIn30d: number;
+  leadsWaitingOver15m: number;
 }
 
 export interface GrowthScoreResult {
@@ -54,6 +63,7 @@ export interface GrowthScoreResult {
   visibility: number | null;   // null only when the ScaleSEO module itself is disabled
   reputation: number | null;   // null only when the Reviews module itself is disabled
   sales: number | null;        // null only when the Operate module itself is disabled
+  leadResponse: number | null; // null only when the Operate module itself is disabled
 }
 
 interface WeightedPart { weight: number; value: number }
@@ -132,11 +142,35 @@ export function computeGrowthScore(inputs: GrowthScoreInputs): GrowthScoreResult
       || inputs.newLeads30d > 0 || inputs.dealsTotal > 0 || inputs.invoicedTotal > 0;
   }
 
+  // --- Lead response: how fast do new leads get a first touch -------------
+  // Gated on the same Operate module as Sales — a lead with no owner to
+  // respond isn't a Venturelyx-measurable dimension for that org.
+  let leadResponse: number | null = null;
+  let leadResponseHasData = false;
+  if (includeSales) {
+    // Speed: 100 at a 15-minute median (the spec's own target), decaying
+    // to 0 by a 75-minute median — picked so "about an hour, on average"
+    // reads as a real but recoverable problem rather than an instant zero.
+    const speed = inputs.medianResponseMinutes != null
+      ? clamp(100 - (inputs.medianResponseMinutes - 15) * 1.5, 0, 100)
+      : 0;
+    // Backlog: share of this window's new leads that are currently
+    // waiting past 15 minutes with no response at all yet.
+    const backlog = inputs.newLeads30d > 0
+      ? clamp(100 - (inputs.leadsWaitingOver15m / inputs.newLeads30d) * 100, 0, 100)
+      : 100;
+    leadResponse = inputs.medianResponseMinutes != null
+      ? weightedAvg([{ weight: 0.6, value: speed }, { weight: 0.4, value: backlog }])
+      : backlog;
+    leadResponseHasData = inputs.newLeads30d > 0;
+  }
+
   // --- Composite -----------------------------------------------------------
   const compositeParts: WeightedPart[] = [];
-  if (visibility != null) compositeParts.push({ weight: 0.30, value: visibility });
-  if (reputation != null) compositeParts.push({ weight: 0.30, value: reputation });
-  if (sales != null) compositeParts.push({ weight: 0.40, value: sales });
+  if (visibility != null) compositeParts.push({ weight: 0.25, value: visibility });
+  if (reputation != null) compositeParts.push({ weight: 0.25, value: reputation });
+  if (sales != null) compositeParts.push({ weight: 0.30, value: sales });
+  if (leadResponse != null) compositeParts.push({ weight: 0.20, value: leadResponse });
 
   // Not "every included dimension happens to compute to a low number" —
   // specifically whether there's any real underlying signal (a scan ever
@@ -144,7 +178,7 @@ export function computeGrowthScore(inputs: GrowthScoreInputs): GrowthScoreResult
   // in an included dimension. An enabled-but-never-touched module still
   // produces a real (low) sub-score above; this is only about whether the
   // composite is worth showing as a number at all versus "—".
-  const hasAnyData = visibilityHasData || reputationHasData || salesHasData;
+  const hasAnyData = visibilityHasData || reputationHasData || salesHasData || leadResponseHasData;
   const compositeRaw = hasAnyData ? weightedAvg(compositeParts) : null;
 
   return {
@@ -152,5 +186,6 @@ export function computeGrowthScore(inputs: GrowthScoreInputs): GrowthScoreResult
     visibility: visibility != null ? Math.round(visibility) : null,
     reputation: reputation != null ? Math.round(reputation) : null,
     sales: sales != null ? Math.round(sales) : null,
+    leadResponse: leadResponse != null ? Math.round(leadResponse) : null,
   };
 }

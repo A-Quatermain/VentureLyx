@@ -18,6 +18,7 @@ import { moduleGate } from '../lib/moduleAccess.js';
 import { ingestFile } from '../lib/growContactImportXlsx.js';
 import { logTimeline } from '../lib/timeline.js';
 import { getOrCreateDefaultPipeline, type PipelineStage as PipelineStageRow } from '../lib/growPromote.js';
+import { recordFirstResponse } from '../lib/leadResponse.js';
 import type { Querier } from '../lib/db.js';
 import {
   readImportUpload, guessMapping, parseMoney, parseDateOnly, splitImportRows,
@@ -439,7 +440,7 @@ export default async function operateRoutes(app: FastifyInstance) {
         `SELECT p.id, p.kind, p.display_name, p.first_name, p.last_name, p.company_name,
                 p.is_lead, p.is_customer, p.is_vendor, p.lifecycle, p.city, p.address_line1,
                 p.address_line2, p.region, p.postal_code, p.country, p.notes, p.tags,
-                p.first_seen_at, p.last_activity_at,
+                p.first_seen_at, p.last_activity_at, p.first_response_at, p.response_source,
                 t.channel AS first_touch_channel, t.source AS first_touch_source,
                 t.occurred_at AS first_touch_at
            FROM parties p
@@ -882,6 +883,7 @@ export default async function operateRoutes(app: FastifyInstance) {
       );
       if (!party) throw new HttpError(404, 'Lead not found', 'not_found');
 
+      await recordFirstResponse(db, id, 'marked_contacted');
       await logTimeline(db, {
         orgId: req.ctx.orgId, partyId: id, eventType: 'lead.started',
         title: `${sess.full_name} started working this lead`,
@@ -917,6 +919,31 @@ export default async function operateRoutes(app: FastifyInstance) {
         payload: { tag, tag_source: 'human' },
       });
       return party;
+    });
+  });
+
+  // One-tap SMS draft (docs/specs/speed-to-lead.md) — the platform never
+  // sends the text itself, only records that the owner opened their own
+  // phone's sms: composer for this lead. Called by the web app right
+  // before it follows the sms: link, not instead of it.
+  app.post('/operate/leads/:id/sms-draft-opened', async (req) => {
+    req.requireRole('staff');
+    const sess = req.requireAuth();
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+
+    return req.db(async (db) => {
+      const party = await db.one<{ id: string }>(
+        `SELECT id FROM parties WHERE id = $1 AND is_lead AND deleted_at IS NULL`, [id],
+      );
+      if (!party) throw new HttpError(404, 'Lead not found', 'not_found');
+
+      await recordFirstResponse(db, id, 'sms_draft_opened');
+      await logTimeline(db, {
+        orgId: req.ctx.orgId, partyId: id, eventType: 'lead.sms_draft_opened',
+        title: `${sess.full_name} opened a text draft for this lead`,
+        actorUserId: sess.user_id, actorLabel: sess.full_name,
+      });
+      return { ok: true };
     });
   });
 
@@ -993,6 +1020,7 @@ export default async function operateRoutes(app: FastifyInstance) {
         await db.exec(`UPDATE parties SET lifecycle = $2 WHERE id = $1 AND lifecycle NOT IN ('customer','lost')`,
           [deal.party_id, stage === 'new' ? 'new' : stage === 'working' ? 'working' : 'qualified']);
       }
+      await recordFirstResponse(db, deal.party_id, 'status_change');
 
       await logTimeline(db, {
         orgId: req.ctx.orgId, partyId: deal.party_id, eventType: 'deal.stage_changed', module: 'operate',

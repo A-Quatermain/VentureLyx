@@ -132,8 +132,8 @@ export default async function dataRoutes(app: FastifyInstance) {
 
     return req.db(async (q) => {
       const [
-        org, money, opportunities, seo, leads, work, pipeline, reputation, expenses, pipelineFunnel,
-        marketTargets, gbp, salesSignals,
+        org, money, opportunities, seo, leads, leadResponseStats, work, pipeline, reputation, expenses,
+        pipelineFunnel, marketTargets, gbp, salesSignals,
       ] = await Promise.all([
         q.one<{ name: string; vertical: string | null; modules: Record<string, boolean> | null }>(
           `SELECT name, vertical, modules FROM organizations WHERE id = app.current_org()`,
@@ -182,6 +182,31 @@ export default async function dataRoutes(app: FastifyInstance) {
                WHERE is_lead AND deleted_at IS NULL AND lifecycle IN ('new','working')
                  AND (last_activity_at IS NULL OR last_activity_at < now() - interval '5 days')
              )::int AS stale`,
+        ),
+
+        // docs/specs/speed-to-lead.md's Lead response component + NBA. Both
+        // windowed to the trailing 30 days, same as newLeads30d below — a
+        // lead from before this feature shipped has first_response_at = NULL
+        // forever (053_lead_response_tracking.sql's own "backfill nothing"),
+        // so an unbounded "unresponded" count would misread every org's
+        // pre-existing lead history as permanently waiting. median_minutes
+        // is null (not 0) when no lead in the window has responded yet —
+        // computeGrowthScore tells that apart from "every response was
+        // instant" using responded_30d.
+        q.one<{ median_minutes: string | null; responded_30d: number; waiting_over_15m: number }>(
+          `SELECT
+             (SELECT percentile_cont(0.5) WITHIN GROUP (
+                ORDER BY EXTRACT(EPOCH FROM (first_response_at - first_seen_at)) / 60
+              ) FROM parties
+               WHERE is_lead AND deleted_at IS NULL AND first_response_at IS NOT NULL
+                 AND first_seen_at >= now() - interval '30 days')::text AS median_minutes,
+             (SELECT count(*) FROM parties
+               WHERE is_lead AND deleted_at IS NULL AND first_response_at IS NOT NULL
+                 AND first_seen_at >= now() - interval '30 days')::int AS responded_30d,
+             (SELECT count(*) FROM parties
+               WHERE is_lead AND deleted_at IS NULL AND first_response_at IS NULL
+                 AND first_seen_at >= now() - interval '30 days'
+                 AND first_seen_at < now() - interval '15 minutes')::int AS waiting_over_15m`,
         ),
 
         q.one<{ today_total: number; today_done: number; week: number }>(
@@ -301,6 +326,10 @@ export default async function dataRoutes(app: FastifyInstance) {
         dealsWon: salesSignals?.deals_won ?? 0,
         invoicedTotal: Number(salesSignals?.invoiced ?? 0),
         invoicedPaid: Number(salesSignals?.paid ?? 0),
+        medianResponseMinutes: leadResponseStats?.median_minutes != null
+          ? Number(leadResponseStats.median_minutes) : null,
+        leadsRespondedIn30d: leadResponseStats?.responded_30d ?? 0,
+        leadsWaitingOver15m: leadResponseStats?.waiting_over_15m ?? 0,
       });
 
       // Revenue by acquisition channel — the claim no single-purpose tool can make.
@@ -319,6 +348,10 @@ export default async function dataRoutes(app: FastifyInstance) {
       return {
         org, money, channels, opportunities, seo, leads, work, pipeline, reputation, expenses, pipelineFunnel,
         growthScore,
+        leadResponse: {
+          medianMinutes: leadResponseStats?.median_minutes != null ? Number(leadResponseStats.median_minutes) : null,
+          leadsWaitingOver15m: leadResponseStats?.waiting_over_15m ?? 0,
+        },
       };
     });
   });

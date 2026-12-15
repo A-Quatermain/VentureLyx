@@ -7,7 +7,7 @@ import { mutate } from 'swr';
 import {
   CaretLeft, Phone, EnvelopeSimple, Globe, ChatCircle, MapPin, Tag, Note,
   PencilSimple, Trash, ClockCounterClockwise, Megaphone, Briefcase, FileText, Receipt, Sparkle,
-  CalendarPlus, NotePencil,
+  CalendarPlus, NotePencil, ChatCircleDots,
 } from '@phosphor-icons/react';
 import { useApi, useRole, atLeast } from '@/lib/useApi';
 import { apiFetch, ApiError } from '@/lib/api';
@@ -71,6 +71,15 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
 
   const { data, isLoading, error } = useApi<PartyDetail>(`/operate/parties/${id}`);
   const { data: timeline, isLoading: timelineLoading } = useApi<TimelineEvent[]>(`/operate/parties/${id}/timeline`);
+
+  // Fire-and-forget: the sms: scheme hands off to the phone's own Messages
+  // app rather than navigating this page away, so there's no race between
+  // this request and an unload — see routes/operate.ts's own comment on
+  // why this endpoint exists (the platform never sends the text itself,
+  // only records that the owner opened their own composer).
+  function onSmsDraftOpened() {
+    apiFetch(`/operate/leads/${id}/sms-draft-opened`, { method: 'POST' }).catch(() => {});
+  }
 
   const [editing, setEditing] = useState(false);
   const [addingJob, setAddingJob] = useState(false);
@@ -149,6 +158,15 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
           {email && (
             <a href={`mailto:${email.value}`} className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-border px-3 text-sm hover:bg-muted">
               <EnvelopeSimple size={14} weight="bold" /> Email
+            </a>
+          )}
+          {party.is_lead && phone && (
+            <a
+              href={`sms:${phone.value}?body=${encodeURIComponent(`Hi ${party.first_name ?? party.display_name}, thanks for reaching out — `)}`}
+              onClick={onSmsDraftOpened}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-border px-3 text-sm hover:bg-muted"
+            >
+              <ChatCircleDots size={14} weight="bold" /> Text this lead
             </a>
           )}
           {canEdit && (

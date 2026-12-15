@@ -14,6 +14,7 @@ import { estimateCost, KNOWN_MODELS } from '../lib/ai.js';
 import { HttpError } from '../plugins/context.js';
 import { moduleGate } from '../lib/moduleAccess.js';
 import { hashIntakeKey } from './operateIntake.js';
+import { DEFAULT_AUTO_REPLY_TEMPLATE } from '../lib/leadAutoReply.js';
 
 const businessProfileInput = z.object({
   name: z.string().trim().min(1).max(200),
@@ -56,6 +57,14 @@ const aiSettingsInput = z.object({
   // Per-agent cap, alongside the org-wide one above — null clears a feature's
   // cap back to "no cap," same convention as spendCapMonthly itself.
   featureSpendCaps: z.record(z.string(), z.number().positive().nullable()).optional(),
+});
+
+// docs/specs/speed-to-lead.md — {{business_name}} is the only placeholder
+// for v1, substituted server-side in lib/leadAutoReply.ts.
+const leadSettingsInput = z.object({
+  instantAlertsEnabled: z.boolean().optional(),
+  autoReplyEnabled: z.boolean().optional(),
+  autoReplyTemplate: z.string().trim().min(1).max(2000).optional(),
 });
 
 export default async function settingsRoutes(app: FastifyInstance) {
@@ -240,6 +249,48 @@ export default async function settingsRoutes(app: FastifyInstance) {
       await q.exec(`UPDATE organizations SET settings = $1 WHERE id = app.current_org()`, [JSON.stringify(merged)]);
       await audit(q, {
         orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.ai.update', ip: req.ip, diff: body,
+      });
+      return { ok: true };
+    });
+  });
+
+  // ---- Speed-to-lead (docs/specs/speed-to-lead.md) --------------------------
+  app.get('/settings/leads', async (req) => {
+    req.requireRole('admin');
+
+    return req.db(async (q) => {
+      const row = await q.one<{ settings: Record<string, unknown> | null }>(
+        `SELECT settings FROM organizations WHERE id = app.current_org()`,
+      );
+      const s = row?.settings ?? {};
+      return {
+        // Default ON / OFF per the spec — an org that's never touched
+        // either setting gets alerts but not an auto-reply.
+        instantAlertsEnabled: (s.lead_alerts_enabled as boolean | undefined) ?? true,
+        autoReplyEnabled: (s.lead_auto_reply_enabled as boolean | undefined) ?? false,
+        autoReplyTemplate: (s.lead_auto_reply_template as string | undefined) ?? DEFAULT_AUTO_REPLY_TEMPLATE,
+      };
+    });
+  });
+
+  app.patch('/settings/leads', async (req) => {
+    req.requireRole('admin');
+    const sess = req.requireAuth();
+    const body = leadSettingsInput.parse(req.body);
+
+    return req.db(async (q) => {
+      const current = await q.one<{ settings: Record<string, unknown> | null }>(
+        `SELECT settings FROM organizations WHERE id = app.current_org()`,
+      );
+      const merged = {
+        ...(current?.settings ?? {}),
+        ...(body.instantAlertsEnabled !== undefined ? { lead_alerts_enabled: body.instantAlertsEnabled } : {}),
+        ...(body.autoReplyEnabled !== undefined ? { lead_auto_reply_enabled: body.autoReplyEnabled } : {}),
+        ...(body.autoReplyTemplate !== undefined ? { lead_auto_reply_template: body.autoReplyTemplate } : {}),
+      };
+      await q.exec(`UPDATE organizations SET settings = $1 WHERE id = app.current_org()`, [JSON.stringify(merged)]);
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.leads.update', ip: req.ip, diff: body,
       });
       return { ok: true };
     });

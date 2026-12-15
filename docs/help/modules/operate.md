@@ -74,10 +74,17 @@ Content-Type: application/json
 
 `reference` should be a submission ID your own site generates — sending
 the same one twice is treated as the same lead, not a duplicate. `name`,
-`email`, and `reference` are required; `phone` and `details` are
-optional. This does not use your login session — it's a separate key
-made for your website's backend to call directly, with no browser
-involved. You can revoke a key any time from the same settings page.
+`email`, and `reference` are required; `phone`, `details`, and
+`honeypot` are optional. This does not use your login session — it's a
+separate key made for your website's backend to call directly, with no
+browser involved. You can revoke a key any time from the same settings
+page.
+
+If your own form has a hidden field meant to catch bots (invisible to a
+real visitor, hard for a bot to resist filling in), pass its value as
+`honeypot`. A non-empty value doesn't drop the lead — it just skips the
+auto-reply described in
+[Respond to leads faster](/help/modules/respond-to-leads-faster).
 
 ## Common problems
 

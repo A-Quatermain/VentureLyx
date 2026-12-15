@@ -91,7 +91,8 @@ async function resolveTransport(): Promise<ResolvedSmtp> {
 export type EmailTemplate =
   | 'password_reset' | 'email_verification' | 'org_invite'
   | 'billing_receipt' | 'billing_payment_failed' | 'waitlist_confirmation'
-  | 'growth_scan_report' | 'payment_link' | 'onboarding_welcome' | 'smtp_test';
+  | 'growth_scan_report' | 'payment_link' | 'onboarding_welcome' | 'smtp_test'
+  | 'lead_owner_alert' | 'lead_auto_reply';
 
 export interface SendEmailInput {
   to: string;
@@ -101,6 +102,11 @@ export interface SendEmailInput {
   template: EmailTemplate;
   userId?: string | null;
   orgId?: string | null;
+  // docs/specs/speed-to-lead.md: no per-org SMTP config exists in this
+  // codebase today, so the auto-reply always goes out from the shared
+  // platform sender — replyTo is what makes a lead's reply actually land
+  // in the owner's own inbox instead of a no-reply address.
+  replyTo?: string | null;
 }
 
 export interface SendEmailResult {
@@ -123,6 +129,7 @@ export async function sendEmail(q: Querier, input: SendEmailInput): Promise<Send
     const info = await transporter.sendMail({
       from: `"${fromName}" <${fromAddress}>`,
       to: input.to,
+      replyTo: input.replyTo ?? undefined,
       subject: input.subject,
       html: input.html,
       text: input.text,

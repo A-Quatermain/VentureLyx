@@ -705,7 +705,7 @@ async function buildMetricExplanationPrompt(
   // growth_score: never snapshotted historically, so explain the current
   // breakdown's drivers rather than a fabricated delta — same inputs
   // /command/summary's own computeGrowthScore() call uses.
-  const [seo, marketTargets, gbp, reputation, money, salesSignals] = await Promise.all([
+  const [seo, marketTargets, gbp, reputation, money, salesSignals, leadResponseStats] = await Promise.all([
     q.one<{ health: number | null }>(
       `SELECT sc.health FROM seo_scores sc JOIN seo_sites s ON s.id = sc.site_id
         WHERE s.is_primary ORDER BY sc.computed_at DESC LIMIT 1`,
@@ -741,6 +741,23 @@ async function buildMetricExplanationPrompt(
          (SELECT COALESCE(sum(total), 0) FROM invoices)::text AS invoiced,
          (SELECT COALESCE(sum(amount_paid), 0) FROM invoices)::text AS paid`,
     ),
+    // Same lead-response window/logic as /command/summary's own query —
+    // see that route for why both are scoped to 30 days.
+    q.one<{ median_minutes: string | null; responded_30d: number; waiting_over_15m: number }>(
+      `SELECT
+         (SELECT percentile_cont(0.5) WITHIN GROUP (
+            ORDER BY EXTRACT(EPOCH FROM (first_response_at - first_seen_at)) / 60
+          ) FROM parties
+           WHERE is_lead AND deleted_at IS NULL AND first_response_at IS NOT NULL
+             AND first_seen_at >= now() - interval '30 days')::text AS median_minutes,
+         (SELECT count(*) FROM parties
+           WHERE is_lead AND deleted_at IS NULL AND first_response_at IS NOT NULL
+             AND first_seen_at >= now() - interval '30 days')::int AS responded_30d,
+         (SELECT count(*) FROM parties
+           WHERE is_lead AND deleted_at IS NULL AND first_response_at IS NULL
+             AND first_seen_at >= now() - interval '30 days'
+             AND first_seen_at < now() - interval '15 minutes')::int AS waiting_over_15m`,
+    ),
   ]);
 
   const growthScore = computeGrowthScore({
@@ -760,19 +777,25 @@ async function buildMetricExplanationPrompt(
     dealsWon: salesSignals?.deals_won ?? 0,
     invoicedTotal: Number(salesSignals?.invoiced ?? 0),
     invoicedPaid: Number(salesSignals?.paid ?? 0),
+    medianResponseMinutes: leadResponseStats?.median_minutes != null ? Number(leadResponseStats.median_minutes) : null,
+    leadsRespondedIn30d: leadResponseStats?.responded_30d ?? 0,
+    leadsWaitingOver15m: leadResponseStats?.waiting_over_15m ?? 0,
   });
   if (growthScore.score === null) return null;
 
   const user =
     `Growth Score: ${growthScore.score}/100, made of Visibility ${growthScore.visibility ?? 'n/a (module off)'}, ` +
-    `Reputation ${growthScore.reputation ?? 'n/a (module off)'}, Sales ${growthScore.sales ?? 'n/a (module off)'}. ` +
+    `Reputation ${growthScore.reputation ?? 'n/a (module off)'}, Sales ${growthScore.sales ?? 'n/a (module off)'}, ` +
+    `Lead response ${growthScore.leadResponse ?? 'n/a (module off)'}. ` +
     `Supporting numbers — SEO health: ${seo?.health ?? 'no scan yet'}; keyword coverage: ` +
     `${marketTargets?.in_top20 ?? 0}/${marketTargets?.total ?? 0} in top 20; Google Business connected: ` +
     `${gbp?.connected ? 'yes' : 'no'}; reviews: ${reputation?.review_count ?? 0} total ` +
     `(avg ${reputation?.avg_rating ?? 'n/a'}, ${reputation?.recent_90d ?? 0} in last 90 days, ` +
     `${reputation?.replied ?? 0} replied to); revenue this month: $${money?.collected ?? 0} ` +
     `(last month: $${money?.last_month ?? 0}); new leads in 30 days: ${salesSignals?.new_leads_30d ?? 0}; ` +
-    `deals won: ${salesSignals?.deals_won ?? 0} of ${salesSignals?.deals_total ?? 0}. ` +
+    `deals won: ${salesSignals?.deals_won ?? 0} of ${salesSignals?.deals_total ?? 0}; ` +
+    `median lead response time: ${leadResponseStats?.median_minutes ?? 'no responses yet'} minutes, ` +
+    `${leadResponseStats?.waiting_over_15m ?? 0} leads currently waiting past 15 minutes. ` +
     `Explain what's driving this score and the single biggest lever to raise it.`;
   return { system, user };
 }

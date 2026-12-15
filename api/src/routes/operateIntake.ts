@@ -35,6 +35,8 @@ import { logTimeline } from '../lib/timeline.js';
 import { HttpError } from '../plugins/context.js';
 import { checkRateLimit } from '../lib/redis.js';
 import { isModuleEnabled } from '../lib/moduleAccess.js';
+import { sendInstantLeadAlert } from '../lib/leadAlert.js';
+import { maybeSendAutoReply } from '../lib/leadAutoReply.js';
 
 export const hashIntakeKey = (key: string) => createHash('sha256').update(key).digest('hex');
 
@@ -47,6 +49,13 @@ const intakeInput = z.object({
   reference: z.string().trim().min(1).max(100),
   stage: z.string().trim().max(50).optional(),
   details: z.record(z.string(), z.unknown()).optional(),
+  // Optional honeypot: a hidden field the org's own website form can wire
+  // up (invisible to a real visitor, irresistible to a bot that fills in
+  // every field). A non-empty value here only suppresses the auto-reply
+  // (docs/specs/speed-to-lead.md) — the lead itself still gets created,
+  // since silently dropping a real submission on a false positive is a
+  // worse failure mode than one unwanted auto-reply.
+  honeypot: z.string().trim().max(200).optional(),
 }).refine(
   (body) => !body.details || JSON.stringify(body.details).length <= 8192,
   { message: 'details must be 8KB or smaller', path: ['details'] },
@@ -168,6 +177,25 @@ export default async function operateIntakeRoutes(app: FastifyInstance) {
 
       return { partyId: party.id, dealId: deal!.id, created: true };
     });
+
+    // Alert + auto-reply only on a genuinely new inbound lead, run after
+    // the transaction above has committed — not from inside it, so a mail
+    // send never blocks on (or gets rolled back with) the insert it's
+    // reacting to. Deliberately best-effort: a transient SMTP failure here
+    // must not turn an already-recorded lead into a 500 for the lead's
+    // own website.
+    if (result.created) {
+      await withTenant({ orgId, userId: null, isStaff: false }, async (q) => {
+        await sendInstantLeadAlert(q, orgId, {
+          partyId: result.partyId, name: body.name, source: 'Website intake',
+          message: body.details ? JSON.stringify(body.details) : null,
+        }).catch((err) => req.log.error({ err }, 'instant lead alert failed'));
+
+        await maybeSendAutoReply(q, orgId, {
+          partyId: result.partyId, email: body.email, isSpam: !!body.honeypot,
+        }).catch((err) => req.log.error({ err }, 'lead auto-reply failed'));
+      });
+    }
 
     reply.status(result.created ? 201 : 200);
     return { ok: true, party_id: result.partyId, deal_id: result.dealId };

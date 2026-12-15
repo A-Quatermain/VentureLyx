@@ -102,7 +102,7 @@ function GrowthScoreMetric({
 }) {
   const [expanded, setExpanded] = useState(false);
   const hasScore = growthScore.score != null;
-  const breakdown = `Visibility ${growthScore.visibility ?? '—'} · Reputation ${growthScore.reputation ?? '—'} · Sales ${growthScore.sales ?? '—'}`;
+  const breakdown = `Visibility ${growthScore.visibility ?? '—'} · Reputation ${growthScore.reputation ?? '—'} · Sales ${growthScore.sales ?? '—'} · Lead response ${growthScore.leadResponse ?? '—'}`;
 
   return (
     <StaggerItem>
@@ -140,7 +140,7 @@ function GrowthScoreMetric({
             ? 'Set up to see your growth score'
             : expanded
               ? breakdown
-              : 'sales, reputation & visibility'}
+              : 'sales, reputation, visibility & lead response'}
         </div>
       </Card>
     </StaggerItem>
@@ -149,7 +149,8 @@ function GrowthScoreMetric({
 
 type Action =
   | { kind: 'opportunity'; id: string; title: string; detail: string; module: string; priority: 'high' }
-  | { kind: 'signal'; id: string; title: string; detail: string; module: string; priority: 'high' | 'medium' | 'low' };
+  | { kind: 'signal'; id: string; title: string; detail: string; module: string; priority: 'high' | 'medium' | 'low' }
+  | { kind: 'lead_response'; id: string; title: string; detail: string; module: string; priority: 'high' | 'medium' };
 
 const RANK_ORDER: Record<Action['priority'], number> = { high: 0, medium: 1, low: 2 };
 
@@ -174,6 +175,36 @@ function toActions(opportunities: Opportunity[], signals: Signal[]): Action[] {
     priority: signalSeverityLabel(s.severity),
   }));
   return [...fromOpportunities, ...fromSignals];
+}
+
+// docs/specs/speed-to-lead.md's two Next Best Actions — built client-side
+// from the raw numbers (not a string from the API) so "respond now" can
+// carry a real link, same as every other action row's "Fix this for me".
+function leadResponseActions(leadResponse: SummaryResponse['leadResponse']): Action[] {
+  const actions: Action[] = [];
+  if (leadResponse.leadsWaitingOver15m > 0) {
+    const n = leadResponse.leadsWaitingOver15m;
+    actions.push({
+      kind: 'lead_response',
+      id: 'waiting',
+      title: `${n} lead${n === 1 ? '' : 's'} waiting — respond now`,
+      detail: 'Past 15 minutes with no response yet. Fast responses convert best.',
+      module: 'operate/leads',
+      priority: 'high',
+    });
+  }
+  if (leadResponse.medianMinutes != null && leadResponse.medianMinutes > 15) {
+    const mins = Math.round(leadResponse.medianMinutes);
+    actions.push({
+      kind: 'lead_response',
+      id: 'slow',
+      title: `Average response time is ${mins} min`,
+      detail: 'Turn on instant alerts or auto-reply in Settings to speed this up.',
+      module: 'settings',
+      priority: 'medium',
+    });
+  }
+  return actions;
 }
 
 const INSIGHT_LABEL: Record<InsightMetric, string> = {
@@ -206,7 +237,7 @@ export default function CommandCenter() {
 
   const orgName = me?.organizations?.find((o) => o.id === me.currentOrgId)?.name ?? 'Your Business';
   const customers = (leads ?? []).filter((l) => l.lifecycle === 'customer').length;
-  const actions = toActions(summary.opportunities, signals ?? [])
+  const actions = [...leadResponseActions(summary.leadResponse), ...toActions(summary.opportunities, signals ?? [])]
     .sort((a, b) => RANK_ORDER[a.priority] - RANK_ORDER[b.priority])
     .slice(0, 3);
 
