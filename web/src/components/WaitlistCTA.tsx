@@ -17,13 +17,15 @@ export function WaitlistCTA({
   sourcePage,
   label = 'Join the waitlist',
   className = '',
+  openByDefault = false,
 }: {
   interest?: string;
   sourcePage: string;
   label?: string;
   className?: string;
+  openByDefault?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(openByDefault);
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<'idle' | 'submitting' | 'done' | 'error'>('idle');
   const [error, setError] = useState<string | null>(null);
