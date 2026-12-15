@@ -19,6 +19,7 @@ const JOB_LABEL: Record<string, string> = {
   leadsource_due: 'LeadSource daily ingest',
   leadsource_quarterly_due: 'LeadSource quarterly backfill',
   sweep_locked_orgs: 'Locked-org retention sweep',
+  disk_check: 'Disk usage check (daily)',
 };
 
 function timeAgo(iso: string | null): string {

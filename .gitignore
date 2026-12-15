@@ -2,6 +2,11 @@
 infra/.env
 infra/*.env
 infra/staging/.env
+# infra/*.env above only matches names ending in .env — a rotation
+# backup like infra/.env.bak.1793854464 does NOT end in .env and was
+# landing as untracked, uncovered, found during Part 2's cleanup.
+infra/.env.bak*
+infra/.env.*.bak*
 secrets/
 *.pem
 *.key

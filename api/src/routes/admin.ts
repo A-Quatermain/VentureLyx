@@ -91,6 +91,7 @@ export default async function adminRoutes(app: FastifyInstance) {
     leadsource_due: 26, // fires daily; +2h buffer past the usual 24
     leadsource_quarterly_due: 2200, // fires ~every 90 days; +~3 day buffer
     sweep_locked_orgs: 26, // fires daily; +2h buffer past the usual 24
+    disk_check: 26, // fires daily; +2h buffer past the usual 24
   };
 
   app.get('/admin/cron-health', async (req, reply) => {
