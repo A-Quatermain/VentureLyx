@@ -25,9 +25,9 @@ function fmt(cents: number): string {
 }
 
 function PricingReviewContent() {
-  const { dealId } = useParams<{ dealId: string }>();
+  const { token } = useParams<{ token: string }>();
   const paid = useSearchParams().get('paid');
-  const { data, isLoading } = useApi<PricingReview>(`/pricing-review/${dealId}`);
+  const { data, isLoading } = useApi<PricingReview>(`/pricing-review/${token}`);
 
   if (isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (!data?.checkout) return <p className="text-sm text-muted-foreground">No pricing has been set up for this yet.</p>;

@@ -486,22 +486,24 @@ export default async function growthScanRoutes(app: FastifyInstance) {
         quantity: 1,
       });
 
+      const reviewToken = newSessionToken();
+
       const session = await stripe.checkout.sessions.create({
         mode: 'subscription',
         customer: customerId,
         line_items: lineItems as never,
         subscription_data: { metadata: { org_id: deal.org_id, deal_id: dealId, plan_key: body.planKey } },
         metadata: { org_id: deal.org_id, deal_id: dealId, plan_key: body.planKey },
-        success_url: `${APP_BASE_URL}/pricing-review/${dealId}?paid=1`,
-        cancel_url: `${APP_BASE_URL}/pricing-review/${dealId}?paid=0`,
+        success_url: `${APP_BASE_URL}/pricing-review/${reviewToken}?paid=1`,
+        cancel_url: `${APP_BASE_URL}/pricing-review/${reviewToken}?paid=0`,
       });
 
       await q.exec(`UPDATE deal_checkout_sessions SET status = 'canceled' WHERE deal_id = $1 AND status = 'open'`, [dealId]);
       await q.exec(
         `INSERT INTO deal_checkout_sessions
-           (org_id, deal_id, plan_key, setup_fee_cents, monthly_cents, stripe_checkout_session_id, checkout_url, created_by, expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, to_timestamp($9))`,
-        [deal.org_id, dealId, body.planKey, setupFeeCents, monthlyCents, session.id, session.url, req.session!.user_id, session.expires_at],
+           (org_id, deal_id, plan_key, setup_fee_cents, monthly_cents, stripe_checkout_session_id, checkout_url, created_by, expires_at, review_token_hash)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, to_timestamp($9), $10)`,
+        [deal.org_id, dealId, body.planKey, setupFeeCents, monthlyCents, session.id, session.url, req.session!.user_id, session.expires_at, hashToken(reviewToken)],
       );
       await q.exec(`UPDATE deals SET stage = 'payment_pending', updated_at = now() WHERE id = $1`, [dealId]);
       await audit(q, {
@@ -691,17 +693,17 @@ export default async function growthScanRoutes(app: FastifyInstance) {
     return { ok: true, orgId: created.orgId, requiresApproval: created.requiresApproval };
   });
 
-  app.get('/pricing-review/:dealId', async (req) => {
-    const { dealId } = z.object({ dealId: z.string().uuid() }).parse(req.params);
+  app.get('/pricing-review/:token', async (req) => {
+    const { token } = z.object({ token: z.string().min(1) }).parse(req.params);
     return withPlatform(async (q) => {
-      const deal = await q.one<{ stage: string }>(`SELECT stage FROM deals WHERE id = $1`, [dealId]);
-      if (!deal) throw new HttpError(404, 'Not found', 'not_found');
-      const session = await q.one(
-        `SELECT plan_key, setup_fee_cents, monthly_cents, status, checkout_url
-           FROM deal_checkout_sessions WHERE deal_id = $1 ORDER BY created_at DESC LIMIT 1`,
-        [dealId],
+      const session = await q.one<{ deal_id: string; plan_key: string; setup_fee_cents: number; monthly_cents: number; status: string; checkout_url: string }>(
+        `SELECT deal_id, plan_key, setup_fee_cents, monthly_cents, status, checkout_url
+           FROM deal_checkout_sessions WHERE review_token_hash = $1 AND expires_at > now()`,
+        [hashToken(token)],
       );
-      return { stage: deal.stage, checkout: session };
+      if (!session) throw new HttpError(404, 'Not found', 'not_found');
+      const deal = await q.one<{ stage: string }>(`SELECT stage FROM deals WHERE id = $1`, [session.deal_id]);
+      return { stage: deal?.stage ?? null, checkout: session };
     });
   });
 }
