@@ -881,10 +881,11 @@ export default async function growRoutes(app: FastifyInstance) {
       if (!campaign) throw new HttpError(404, 'Campaign not found', 'not_found');
 
       const released = await q.rows<{ id: string }>(
-        `UPDATE grow_enrollments SET state = 'active', updated_at = now()
+        `UPDATE grow_enrollments SET state = 'active', updated_at = now(),
+                released_by = $2, released_at = now(), released_reason = $3
           WHERE campaign_id = $1 AND state = 'held'
         RETURNING id`,
-        [id],
+        [id, sess.user_id, reason],
       );
       await audit(q, {
         orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'grow_enrollments.released_held',

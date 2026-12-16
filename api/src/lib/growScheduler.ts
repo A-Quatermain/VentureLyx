@@ -309,7 +309,15 @@ interface DueEnrollment {
  *  unsubscribes is exactly as "gone quiet" as one who bounces or
  *  completes, but every rank-2 contact gated on them was stuck waiting
  *  forever — the gate can never release on its own once the only
- *  qualifying states are the other four. */
+ *  qualifying states are the other four.
+ *
+ *  The verdict check is a second, independent gate on top of
+ *  state = 'active' — not just trusting that growEnroll.ts assigned the
+ *  right state at enroll time. An enrollment that's somehow 'active'
+ *  with a non-'valid' verdict (a pre-fix backlog, a manual DB edit, a
+ *  future bug) still won't send unless it's been through
+ *  POST /grow/campaigns/:id/release-held, which stamps released_at —
+ *  the one way this gate opens other than a real 'valid' verdict. */
 async function dueEnrollments(q: Querier, campaign: GrowCampaign, limit: number): Promise<DueEnrollment[]> {
   return q.rows<DueEnrollment>(
     `SELECT e.id AS enrollment_id, e.current_step, e.contact_id,
@@ -319,6 +327,7 @@ async function dueEnrollments(q: Querier, campaign: GrowCampaign, limit: number)
        JOIN grow_contacts c ON c.id = e.contact_id
       WHERE e.campaign_id = $1
         AND e.state = 'active'
+        AND (c.email_verify_verdict = 'valid' OR e.released_at IS NOT NULL)
         AND e.next_eligible_at <= now()
         AND NOT EXISTS (
               SELECT 1 FROM grow_suppressions s WHERE s.email = c.email)
