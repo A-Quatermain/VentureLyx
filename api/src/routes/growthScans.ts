@@ -28,6 +28,7 @@ import { slugify } from '../lib/slug.js';
 import { newSessionToken, hashToken, hashPassword, audit, SESSION_COOKIE, SESSION_TTL_DAYS, sessionCookieOptions } from '../lib/auth.js';
 import { sendEmail } from '../lib/email.js';
 import { growthScanReportEmail, paymentLinkEmail } from '../lib/emailTemplates.js';
+import { sendInstantLeadAlert } from '../lib/leadAlert.js';
 
 const APP_BASE_URL = process.env.APP_BASE_URL ?? 'https://app.venturelyx.com';
 const INTAKE_TOKEN_TTL_DAYS = 14;
@@ -84,6 +85,54 @@ async function latestHealthScore(q: Querier, orgId: string): Promise<number | nu
     [orgId],
   );
   return row?.health ?? null;
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return (err as { code?: string } | undefined)?.code === '23505';
+}
+
+/** Growth Scan prospect orgs are throwaway — no real membership, nothing
+ *  to alert. 054_venturelyx_internal_org.sql seeds a real org for exactly
+ *  this: every scan unlocked with an email gets recorded as a lead there
+ *  too (deduped on email, same idiom as growPromote.ts's
+ *  findOrCreateParty, just with an explicit org id instead of
+ *  app.current_org() — this runs inside withPlatform, with no org in
+ *  session), so the existing owner-alert machinery has somewhere real to
+ *  send to. Returns isNew so the caller only alerts once per person. */
+async function findOrCreateVenturelyxLead(
+  q: Querier, venturelyxOrgId: string, email: string, nameHint: string,
+): Promise<{ id: string; isNew: boolean }> {
+  const find = () => q.one<{ id: string }>(
+    `SELECT p.id FROM party_contacts pc JOIN parties p ON p.id = pc.party_id
+      WHERE pc.org_id = $1 AND pc.channel = 'email' AND lower(pc.value) = lower($2)
+        AND p.deleted_at IS NULL
+      LIMIT 1`,
+    [venturelyxOrgId, email],
+  );
+
+  const existing = await find();
+  if (existing) return { id: existing.id, isNew: false };
+
+  await q.exec(`SAVEPOINT growth_scan_lead`);
+  const created = await q.one<{ id: string }>(
+    `INSERT INTO parties (org_id, kind, display_name, is_lead, lifecycle)
+     VALUES ($1,'person',$2,true,'new') RETURNING id`,
+    [venturelyxOrgId, nameHint],
+  );
+  try {
+    await q.exec(
+      `INSERT INTO party_contacts (org_id, party_id, channel, value, is_primary)
+       VALUES ($1,$2,'email',$3,true)`,
+      [venturelyxOrgId, created!.id, email.toLowerCase()],
+    );
+    await q.exec(`RELEASE SAVEPOINT growth_scan_lead`);
+    return { id: created!.id, isNew: true };
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    await q.exec(`ROLLBACK TO SAVEPOINT growth_scan_lead`);
+    const race = await find();
+    return { id: race!.id, isNew: false };
+  }
 }
 
 /** The one deal a prospect org has in the Growth Scan Funnel pipeline —
@@ -218,6 +267,33 @@ export default async function growthScanRoutes(app: FastifyInstance) {
       const health = await latestHealthScore(q, id);
       const { subject, html, text } = growthScanReportEmail(`${APP_BASE_URL}/growth-scan/${id}`, health);
       await sendEmail(q, { to: email, subject, html, text, template: 'growth_scan_report', orgId: id });
+
+      // Also record this person as a lead under Venturelyx's own org (not
+      // the scan's throwaway one, which has no real membership) — deduped
+      // on email independently of the per-scan deal above, so unlocking
+      // reports for several sites with the same address is still one lead,
+      // not several. Best-effort alert fires after commit, below.
+      const venturelyx = await q.one<{ id: string }>(`SELECT id FROM organizations WHERE slug = 'venturelyx'`);
+      let venturelyxLead: { id: string; isNew: boolean } | null = null;
+      if (venturelyx) {
+        venturelyxLead = await findOrCreateVenturelyxLead(q, venturelyx.id, email, org.name);
+      }
+
+      return { venturelyxOrgId: venturelyx?.id ?? null, venturelyxLead, scannedHost: org.name };
+    }).then(async (result) => {
+      // No per-org auto-reply here — growthScanReportEmail above already is
+      // the direct response to this person; a second "we got your message"
+      // email would be redundant. Only the owner alert applies.
+      if (result.venturelyxOrgId && result.venturelyxLead?.isNew) {
+        await withPlatform((q) =>
+          sendInstantLeadAlert(q, result.venturelyxOrgId!, {
+            partyId: result.venturelyxLead!.id,
+            name: result.scannedHost,
+            source: 'Growth Scan',
+            message: `Unlocked the growth scan report for ${result.scannedHost} with ${email}.`,
+          }),
+        ).catch((err) => req.log.error({ err }, 'growth scan lead alert failed'));
+      }
     });
 
     return { ok: true };
