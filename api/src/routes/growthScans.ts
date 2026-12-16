@@ -91,6 +91,32 @@ function isUniqueViolation(err: unknown): boolean {
   return (err as { code?: string } | undefined)?.code === '23505';
 }
 
+/** Replaces the old SELECT-for-collision-then-INSERT check — there was a
+ *  window between the two where a second concurrent request for the same
+ *  hostname/business name could insert the same slug first, leaving the
+ *  loser an uncaught unique-violation 500. Retries on the actual INSERT's
+ *  own unique violation instead, each attempt in its own SAVEPOINT so a
+ *  collision doesn't poison the rest of this transaction (same idiom as
+ *  findOrCreateVenturelyxLead's race handling above). */
+async function insertWithUniqueSlug<T>(
+  q: Querier, baseSlug: string, insert: (slug: string) => Promise<T>,
+): Promise<T> {
+  let slug = baseSlug;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await q.exec(`SAVEPOINT slug_insert`);
+    try {
+      const result = await insert(slug);
+      await q.exec(`RELEASE SAVEPOINT slug_insert`);
+      return result;
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      await q.exec(`ROLLBACK TO SAVEPOINT slug_insert`);
+      slug = `${baseSlug}-${randomBytes(3).toString('hex')}`;
+    }
+  }
+  throw new Error(`Could not generate a unique organization slug for "${baseSlug}"`);
+}
+
 /** Growth Scan prospect orgs are throwaway — no real membership, nothing
  *  to alert. 054_venturelyx_internal_org.sql seeds a real org for exactly
  *  this: every scan unlocked with an email gets recorded as a lead there
@@ -168,14 +194,12 @@ export default async function growthScanRoutes(app: FastifyInstance) {
     const baseSlug = slugify(host) || 'scan';
 
     const result = await withPlatform(async (q) => {
-      let slug = baseSlug;
-      const collision = await q.one(`SELECT 1 FROM organizations WHERE slug = $1`, [slug]);
-      if (collision) slug = `${baseSlug}-${randomBytes(3).toString('hex')}`;
-
-      const org = await q.one<{ id: string }>(
-        `INSERT INTO organizations (slug, name, website_url, status)
-         VALUES ($1,$2,$3,'prospect') RETURNING id`,
-        [slug, host, url],
+      const org = await insertWithUniqueSlug(q, baseSlug, (slug) =>
+        q.one<{ id: string; slug: string }>(
+          `INSERT INTO organizations (slug, name, website_url, status)
+           VALUES ($1,$2,$3,'prospect') RETURNING id, slug`,
+          [slug, host, url],
+        ),
       );
       const orgId = org!.id;
 
@@ -187,7 +211,7 @@ export default async function growthScanRoutes(app: FastifyInstance) {
       const site = await q.one<{ id: string }>(
         `INSERT INTO seo_sites (org_id, key, name, url, enabled, is_primary)
          VALUES ($1,$2,$3,$4,false,false) RETURNING id`,
-        [orgId, slug, host, url],
+        [orgId, org!.slug, host, url],
       );
 
       await q.exec(
@@ -634,14 +658,12 @@ export default async function growthScanRoutes(app: FastifyInstance) {
           [body.email, passwordHash, body.full_name],
         );
 
-        let slug = baseSlug;
-        const collision = await q.one(`SELECT 1 FROM organizations WHERE slug = $1`, [slug]);
-        if (collision) slug = `${baseSlug}-${randomBytes(3).toString('hex')}`;
-
-        const org = await q.one<{ id: string }>(
-          `INSERT INTO organizations (slug, name, website_url, status, created_by)
-           VALUES ($1,$2,$3,'prospect',$4) RETURNING id`,
-          [slug, body.business_name, body.website_url ?? null, user!.id],
+        const org = await insertWithUniqueSlug(q, baseSlug, (slug) =>
+          q.one<{ id: string }>(
+            `INSERT INTO organizations (slug, name, website_url, status, created_by)
+             VALUES ($1,$2,$3,'prospect',$4) RETURNING id`,
+            [slug, body.business_name, body.website_url ?? null, user!.id],
+          ),
         );
         const orgId = org!.id;
 
