@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { withPlatform, withTenant, type Querier } from '../lib/db.js';
-import { HttpError } from '../plugins/context.js';
+import { HttpError, isSignupsPaused } from '../plugins/context.js';
 import { requireStaffOrNotFound } from '../lib/staffGuard.js';
 import { stripe, resolvePrice, getOrCreateStripeCustomer } from '../lib/stripe.js';
 import { slugify } from '../lib/slug.js';
@@ -616,6 +616,9 @@ export default async function growthScanRoutes(app: FastifyInstance) {
   app.post('/growth-scan/self-service', {
     config: { rateLimit: { max: 10, timeWindow: '10 minutes' } },
   }, async (req, reply) => {
+    if (await isSignupsPaused()) {
+      throw new HttpError(403, "We're not taking new signups right now — check back soon.", 'signups_paused');
+    }
     const body = selfServiceInput.parse(req.body);
     const passwordHash = await hashPassword(body.password);
     const token = newSessionToken();
