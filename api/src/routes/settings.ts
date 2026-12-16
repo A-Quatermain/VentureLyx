@@ -16,6 +16,7 @@ import { moduleGate } from '../lib/moduleAccess.js';
 import { hashIntakeKey } from './operateIntake.js';
 import { DEFAULT_AUTO_REPLY_TEMPLATE } from '../lib/leadAutoReply.js';
 import { testZeroBounceKey } from '../lib/emailVerifyProviderKey.js';
+import { testMetaIntegration } from '../lib/metaCapi.js';
 
 const businessProfileInput = z.object({
   name: z.string().trim().min(1).max(200),
@@ -66,6 +67,18 @@ const leadSettingsInput = z.object({
   instantAlertsEnabled: z.boolean().optional(),
   autoReplyEnabled: z.boolean().optional(),
   autoReplyTemplate: z.string().trim().min(1).max(2000).optional(),
+  // null clears it back to "no threshold" (badge never shows) — same
+  // clear-to-null convention as aiSettingsInput's spendCapMonthly.
+  highValueThreshold: z.number().positive().nullable().optional(),
+});
+
+const metaIntegrationInput = z.object({
+  datasetId: z.string().trim().min(1).max(100),
+  accessToken: z.string().trim().min(20).max(1000).optional(), // optional = no-op, same convention as the ZeroBounce key PUT
+  testEventCode: z.string().trim().max(100).nullable().optional(),
+  mapLead: z.boolean().optional(),
+  mapQualifiedLead: z.boolean().optional(),
+  mapPurchase: z.boolean().optional(),
 });
 
 export default async function settingsRoutes(app: FastifyInstance) {
@@ -270,6 +283,9 @@ export default async function settingsRoutes(app: FastifyInstance) {
         instantAlertsEnabled: (s.lead_alerts_enabled as boolean | undefined) ?? true,
         autoReplyEnabled: (s.lead_auto_reply_enabled as boolean | undefined) ?? false,
         autoReplyTemplate: (s.lead_auto_reply_template as string | undefined) ?? DEFAULT_AUTO_REPLY_TEMPLATE,
+        // null/absent = disabled — no dollar figure is a sane default
+        // for every org, so this starts off rather than guessed.
+        highValueThreshold: (s.high_value_budget_threshold as number | undefined) ?? null,
       };
     });
   });
@@ -288,6 +304,7 @@ export default async function settingsRoutes(app: FastifyInstance) {
         ...(body.instantAlertsEnabled !== undefined ? { lead_alerts_enabled: body.instantAlertsEnabled } : {}),
         ...(body.autoReplyEnabled !== undefined ? { lead_auto_reply_enabled: body.autoReplyEnabled } : {}),
         ...(body.autoReplyTemplate !== undefined ? { lead_auto_reply_template: body.autoReplyTemplate } : {}),
+        ...(body.highValueThreshold !== undefined ? { high_value_budget_threshold: body.highValueThreshold } : {}),
       };
       await q.exec(`UPDATE organizations SET settings = $1 WHERE id = app.current_org()`, [JSON.stringify(merged)]);
       await audit(q, {
@@ -439,6 +456,120 @@ export default async function settingsRoutes(app: FastifyInstance) {
       await audit(q, {
         orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.email_verify_key.remove', ip: req.ip,
       });
+      return { ok: true };
+    });
+  });
+
+  // ---- Meta Pixel + Conversions API (058_meta_capi_high_value_leads.sql) ---
+  // Admin-gated like the operate intake keys below — a credential, but not
+  // a billing-relevant one (ZeroBounce/AI keys above are owner-only because
+  // they bill the org directly; Meta's ad spend is on Meta's own side).
+  // Never returns the access token itself, same posture as every other
+  // vault-encrypted credential in this app.
+  app.get('/settings/integrations/meta-capi', async (req) => {
+    req.requireRole('admin');
+    return req.db((q) =>
+      q.one(
+        `SELECT dataset_id, access_token_last4, test_event_code,
+                map_lead, map_qualified_lead, map_purchase,
+                status, last_tested_at, last_error, created_at
+           FROM meta_capi_integrations WHERE org_id = app.current_org()`,
+      ),
+    );
+  });
+
+  // accessToken omitted/blank is a no-op on the token itself (same "leave
+  // blank to keep current" convention as the ZeroBounce key) but every
+  // other field (dataset id, test code, mapping toggles) still saves — so
+  // this also covers "just flip a toggle" without re-pasting the token.
+  app.put('/settings/integrations/meta-capi', async (req) => {
+    req.requireRole('admin');
+    const sess = req.requireAuth();
+    const body = metaIntegrationInput.parse(req.body);
+
+    return req.db(async (q) => {
+      const existing = await q.one<{ id: string; access_token_enc: Buffer; access_token_iv: Buffer; access_token_tag: Buffer; access_token_last4: string }>(
+        `SELECT id, access_token_enc, access_token_iv, access_token_tag, access_token_last4
+           FROM meta_capi_integrations WHERE org_id = app.current_org()`,
+      );
+      if (!body.accessToken && !existing) {
+        throw new HttpError(400, 'An access token is required to connect Meta for the first time', 'missing_token');
+      }
+
+      const token = body.accessToken
+        ? encryptSecret(body.accessToken)
+        : { enc: existing!.access_token_enc, iv: existing!.access_token_iv, tag: existing!.access_token_tag };
+      const last4 = body.accessToken ? body.accessToken.slice(-4) : existing!.access_token_last4;
+
+      await q.exec(
+        `INSERT INTO meta_capi_integrations
+           (org_id, dataset_id, access_token_enc, access_token_iv, access_token_tag, access_token_last4,
+            test_event_code, map_lead, map_qualified_lead, map_purchase, created_by)
+         VALUES (app.current_org(), $1, $2, $3, $4, $5, $6,
+                 COALESCE($7, true), COALESCE($8, true), COALESCE($9, true), $10)
+         ON CONFLICT (org_id) DO UPDATE SET
+           dataset_id = $1, access_token_enc = $2, access_token_iv = $3, access_token_tag = $4,
+           access_token_last4 = $5, test_event_code = $6,
+           map_lead = COALESCE($7, meta_capi_integrations.map_lead),
+           map_qualified_lead = COALESCE($8, meta_capi_integrations.map_qualified_lead),
+           map_purchase = COALESCE($9, meta_capi_integrations.map_purchase),
+           -- A dataset id, token, or test code swap invalidates whatever
+           -- status/error the old credential left behind; a pure toggle
+           -- flip (accessToken omitted) leaves status alone since nothing
+           -- that "Test key" actually exercises changed.
+           status = CASE WHEN $11 THEN 'untested' ELSE meta_capi_integrations.status END,
+           last_error = CASE WHEN $11 THEN NULL ELSE meta_capi_integrations.last_error END,
+           updated_at = now()`,
+        [
+          body.datasetId, token.enc, token.iv, token.tag, last4, body.testEventCode ?? null,
+          body.mapLead ?? null, body.mapQualifiedLead ?? null, body.mapPurchase ?? null, sess.user_id,
+          !!body.accessToken,
+        ],
+      );
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.meta_capi.save', ip: req.ip,
+        diff: { datasetId: body.datasetId, tokenReplaced: !!body.accessToken },
+      });
+      return { ok: true };
+    });
+  });
+
+  app.post('/settings/integrations/meta-capi/test', async (req) => {
+    req.requireRole('admin');
+    const sess = req.requireAuth();
+
+    const row = await req.db((q) =>
+      q.one<{ dataset_id: string; access_token_enc: Buffer; access_token_iv: Buffer; access_token_tag: Buffer; test_event_code: string | null }>(
+        `SELECT dataset_id, access_token_enc, access_token_iv, access_token_tag, test_event_code
+           FROM meta_capi_integrations WHERE org_id = app.current_org()`,
+      ),
+    );
+    if (!row) throw new HttpError(404, 'No Meta integration saved yet', 'not_found');
+
+    const token = decryptSecret(row.access_token_enc, row.access_token_iv, row.access_token_tag);
+    const { ok, detail } = await testMetaIntegration(row.dataset_id, token, row.test_event_code);
+
+    return req.db(async (q) => {
+      await q.exec(
+        `UPDATE meta_capi_integrations SET status = $1, last_error = $2, last_tested_at = now()
+          WHERE org_id = app.current_org()`,
+        [ok ? 'ok' : 'error', detail],
+      );
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.meta_capi.test', ip: req.ip, diff: { ok },
+      });
+      return { ok, detail };
+    });
+  });
+
+  app.delete('/settings/integrations/meta-capi', async (req) => {
+    req.requireRole('admin');
+    const sess = req.requireAuth();
+
+    return req.db(async (q) => {
+      const deleted = await q.one(`DELETE FROM meta_capi_integrations WHERE org_id = app.current_org() RETURNING id`);
+      if (!deleted) throw new HttpError(404, 'No Meta integration saved yet', 'not_found');
+      await audit(q, { orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.meta_capi.remove', ip: req.ip });
       return { ok: true };
     });
   });

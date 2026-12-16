@@ -19,6 +19,8 @@ import { ingestFile } from '../lib/growContactImportXlsx.js';
 import { logTimeline } from '../lib/timeline.js';
 import { getOrCreateDefaultPipeline, type PipelineStage as PipelineStageRow } from '../lib/growPromote.js';
 import { recordFirstResponse } from '../lib/leadResponse.js';
+import { sendOrgMetaEvent } from '../lib/metaCapi.js';
+import { randomUUID } from 'node:crypto';
 import type { Querier } from '../lib/db.js';
 import {
   readImportUpload, guessMapping, parseMoney, parseDateOnly, splitImportRows,
@@ -998,7 +1000,7 @@ export default async function operateRoutes(app: FastifyInstance) {
       const stageDef = pipeline?.stages.find((s) => s.key === stage);
       if (!stageDef) throw new HttpError(400, `"${stage}" is not a stage in this pipeline`, 'invalid_input');
 
-      const updated = await db.one(
+      const updated = await db.one<{ id: string; title: string; stage: string; status: string; value: string | null }>(
         `UPDATE deals SET
             stage = $2,
             status = CASE WHEN $3 THEN 'won' WHEN $4 THEN 'lost' ELSE status END,
@@ -1012,15 +1014,40 @@ export default async function operateRoutes(app: FastifyInstance) {
       // Moving stage is itself a real pipeline-change signal for the party's
       // lifecycle too — a won deal makes them a customer; a lost one keeps
       // them a lead but out of active work.
+      const wasQualified = deal.stage !== 'new' && deal.stage !== 'working'; // best-effort "already past Qualified" check, mirrors the else-branch logic below
+      let newLifecycle: string | null = null;
       if (stageDef.is_won) {
         await db.exec(`UPDATE parties SET is_customer = true, lifecycle = 'customer' WHERE id = $1`, [deal.party_id]);
       } else if (stageDef.is_lost) {
         await db.exec(`UPDATE parties SET lifecycle = 'lost' WHERE id = $1`, [deal.party_id]);
       } else {
+        newLifecycle = stage === 'new' ? 'new' : stage === 'working' ? 'working' : 'qualified';
         await db.exec(`UPDATE parties SET lifecycle = $2 WHERE id = $1 AND lifecycle NOT IN ('customer','lost')`,
-          [deal.party_id, stage === 'new' ? 'new' : stage === 'working' ? 'working' : 'qualified']);
+          [deal.party_id, newLifecycle]);
       }
       await recordFirstResponse(db, deal.party_id, 'status_change');
+
+      // Meta: "lead moved to Qualified -> QualifiedLead" (first time only —
+      // a deal shuffling between other Qualified-bucket stages shouldn't
+      // re-fire) and "deal Won -> Purchase" (value/currency if the deal has
+      // an amount). Both best-effort, after the transaction's own writes
+      // above have already landed, never blocking this response.
+      const contact = await db.one<{ email: string | null; phone: string | null }>(
+        `SELECT
+            (SELECT value FROM party_contacts WHERE party_id = $1 AND channel = 'email' ORDER BY is_primary DESC LIMIT 1) AS email,
+            (SELECT value FROM party_contacts WHERE party_id = $1 AND channel = 'phone' ORDER BY is_primary DESC LIMIT 1) AS phone`,
+        [deal.party_id],
+      );
+      if (stageDef.is_won) {
+        await sendOrgMetaEvent(db, req.ctx.orgId!, {
+          eventName: 'Purchase', eventId: randomUUID(), email: contact?.email, phone: contact?.phone,
+          value: updated?.value ? Number(updated.value) : null, currency: 'USD',
+        }, { partyId: deal.party_id });
+      } else if (newLifecycle === 'qualified' && !wasQualified) {
+        await sendOrgMetaEvent(db, req.ctx.orgId!, {
+          eventName: 'QualifiedLead', eventId: randomUUID(), email: contact?.email, phone: contact?.phone,
+        }, { partyId: deal.party_id });
+      }
 
       await logTimeline(db, {
         orgId: req.ctx.orgId, partyId: deal.party_id, eventType: 'deal.stage_changed', module: 'operate',

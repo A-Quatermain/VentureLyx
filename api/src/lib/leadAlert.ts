@@ -25,7 +25,7 @@ export async function orgOwnerEmails(q: Querier, orgId: string): Promise<string[
 }
 
 export async function sendInstantLeadAlert(q: Querier, orgId: string, input: {
-  partyId: string; name: string; source: string; message: string | null;
+  partyId: string; name: string; source: string; message: string | null; isHighValue?: boolean;
 }): Promise<void> {
   const org = await q.one<{ settings: Record<string, unknown> | null }>(
     `SELECT settings FROM organizations WHERE id = $1`, [orgId],
@@ -40,7 +40,7 @@ export async function sendInstantLeadAlert(q: Querier, orgId: string, input: {
 
   const leadUrl = `${APP_BASE_URL}/operate/customers/${input.partyId}`;
   const { subject, html, text } = leadOwnerAlertEmail({
-    name: input.name, source: input.source, message: input.message, leadUrl,
+    name: input.name, source: input.source, message: input.message, leadUrl, isHighValue: input.isHighValue,
   });
   await Promise.all(
     emails.map((to) => sendEmail(q, { to, subject, html, text, template: 'lead_owner_alert', orgId })),

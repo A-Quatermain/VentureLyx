@@ -26,8 +26,16 @@ import { withPlatform, withTenant, type Querier } from '../lib/db.js';
 import { newSessionToken, hashToken } from '../lib/auth.js';
 import { sendEmail } from '../lib/email.js';
 import { billingReceiptEmail, billingPaymentFailedEmail, onboardingWelcomeEmail } from '../lib/emailTemplates.js';
+import { sendOrgMetaEvent } from '../lib/metaCapi.js';
+import { randomUUID } from 'node:crypto';
 
 const APP_BASE_URL = process.env.APP_BASE_URL ?? 'https://app.venturelyx.com';
+// The public marketing site — only used for the new-signup checkout's
+// success_url (below), a public "thank you" page that fires the browser
+// Meta Pixel's StartTrial before handing off into the app. Every other
+// checkout (an existing org adding a module/plan) still lands on
+// APP_BASE_URL directly, unchanged.
+const MARKETING_BASE_URL = process.env.MARKETING_BASE_URL ?? 'https://venturelyx.com';
 const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
 // docs/specs/trial-plan.md's "propose a number" — conservative enough
@@ -262,8 +270,48 @@ async function notifyBillingEmail(invoice: Stripe.Invoice, kind: 'paid' | 'payme
   });
 }
 
+// Part 3 (Venturelyx's own funnel): Purchase, server-side, on the first
+// paid invoice of a self-service growth-scan signup's subscription —
+// against the internal venturelyx org's Meta integration, value from
+// Stripe, never the new org's own (same reasoning as CompleteRegistration/
+// StartTrial above: a brand-new org can't have one configured yet).
+// "First" is asked of Stripe directly (only one paid invoice exists yet
+// for this subscription) rather than tracked locally — simpler and can't
+// drift from what Stripe itself considers paid.
+async function sendFirstPurchaseToVenturelyx(subId: string, invoice: Stripe.Invoice): Promise<void> {
+  if (invoice.amount_paid <= 0) return;
+  try {
+    const sub = await stripe.subscriptions.retrieve(subId);
+    if (!sub.metadata?.deal_id) return;
+
+    const paidInvoices = await stripe.invoices.list({ subscription: subId, status: 'paid', limit: 2 });
+    if (paidInvoices.data.length !== 1) return; // not the first
+
+    const customerId = typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id;
+    const customer = customerId ? await stripe.customers.retrieve(customerId) : null;
+    const email = customer && !customer.deleted ? customer.email : null;
+
+    await withPlatform(async (q) => {
+      const venturelyx = await q.one<{ id: string }>(`SELECT id FROM organizations WHERE slug = 'venturelyx'`);
+      if (!venturelyx) return;
+      await sendOrgMetaEvent(q, venturelyx.id, {
+        eventName: 'Purchase', eventId: randomUUID(), email,
+        value: invoice.amount_paid / 100, currency: invoice.currency?.toUpperCase() ?? 'USD',
+      });
+    });
+  } catch {
+    // Best-effort, same posture as every other Meta send in this app —
+    // never let a tracking failure touch the invoice/webhook response.
+  }
+}
+
 const checkoutInput = z.object({
   lookupKeys: z.array(z.string().min(1)).min(1),
+  // Dedup token for the browser Meta Pixel's StartTrial on the public
+  // thank-you page this redirects to on a new signup (see success_url
+  // below) — carried through Stripe via subscription metadata since the
+  // browser is gone for the whole Checkout round-trip.
+  eventId: z.string().trim().max(200).optional(),
 });
 
 export default async function billingRoutes(app: FastifyInstance) {
@@ -301,7 +349,7 @@ export default async function billingRoutes(app: FastifyInstance) {
     req.requireRole('admin');
     const sess = req.requireAuth();
     const orgId = req.ctx.orgId!;
-    const { lookupKeys } = checkoutInput.parse(req.body);
+    const { lookupKeys, eventId } = checkoutInput.parse(req.body);
 
     const prices = await resolvePrices(lookupKeys);
 
@@ -343,9 +391,18 @@ export default async function billingRoutes(app: FastifyInstance) {
           metadata: {
             org_id: orgId,
             ...(deal ? { deal_id: deal.id, plan_key: lookupKeys[0]!.replace(/_monthly$/, '') } : {}),
+            ...(eventId ? { meta_event_id: eventId } : {}),
           },
         },
-        success_url: `${APP_BASE_URL}/settings?billing=success`,
+        // `deal` only exists for the self-service growth-scan signup (see
+        // the comment above it) — that's the one checkout that should
+        // hand off through a public page first, to fire the browser Meta
+        // Pixel's StartTrial before landing in the app. Every other
+        // checkout (existing org, adding a module/plan) goes straight to
+        // Settings exactly as before.
+        success_url: deal
+          ? `${MARKETING_BASE_URL}/get-started/thank-you?event_id=${encodeURIComponent(eventId ?? '')}`
+          : `${APP_BASE_URL}/settings?billing=success`,
         cancel_url: `${APP_BASE_URL}/settings?billing=cancelled`,
       });
 
@@ -420,6 +477,31 @@ export default async function billingRoutes(app: FastifyInstance) {
             const session = event.data.object as Stripe.Checkout.Session;
             if (typeof session.subscription === 'string') {
               await syncSubscriptionFromStripe(session.subscription);
+
+              // Part 3 (Venturelyx's own funnel): StartTrial, server-side,
+              // against the internal venturelyx org's own Meta integration
+              // — never the new org's (it can't have one configured yet).
+              // Only for the self-service growth-scan signup, identified
+              // the same way convertProspectIfNeeded() is: deal_id in this
+              // subscription's own metadata, set only by that one checkout
+              // path (routes/billing.ts's POST /billing/checkout).
+              try {
+                const sub = await stripe.subscriptions.retrieve(session.subscription);
+                if (sub.metadata?.deal_id) {
+                  await withPlatform(async (q) => {
+                    const venturelyx = await q.one<{ id: string }>(`SELECT id FROM organizations WHERE slug = 'venturelyx'`);
+                    if (venturelyx) {
+                      await sendOrgMetaEvent(q, venturelyx.id, {
+                        eventName: 'StartTrial',
+                        eventId: sub.metadata.meta_event_id || randomUUID(),
+                        email: session.customer_details?.email ?? undefined,
+                      });
+                    }
+                  });
+                }
+              } catch (err) {
+                req.log.error({ err }, 'meta capi StartTrial send failed');
+              }
             }
             break;
           }
@@ -466,6 +548,7 @@ export default async function billingRoutes(app: FastifyInstance) {
             const subId = typeof subField === 'string' ? subField : subField?.id;
             if (subId) await syncSubscriptionFromStripe(subId);
             await notifyBillingEmail(invoice, 'paid');
+            if (subId) await sendFirstPurchaseToVenturelyx(subId, invoice);
             break;
           }
           default:

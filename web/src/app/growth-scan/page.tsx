@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { apiFetch, ApiError } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { MetaPixel } from '@/components/MetaPixel';
 
 const inputCls =
   'min-h-[42px] rounded-lg border border-border bg-background px-3 text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
@@ -36,6 +37,7 @@ export default function GrowthScanPage() {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background p-6">
+      <MetaPixel />
       <Card className="w-full max-w-md p-8">
         <p className="font-display text-lg font-bold tracking-tight">Free Growth Scan</p>
         <p className="mt-1 text-sm text-muted-foreground">

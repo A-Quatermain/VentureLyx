@@ -454,6 +454,9 @@ export interface Lead {
   last_reply_title: string | null;
   last_reply_body: string | null;
   last_reply_at: string | null;
+  is_high_value: boolean;
+  budget_min: string | null;
+  budget_max: string | null;
 }
 
 export interface ScheduledJob {
@@ -1362,6 +1365,21 @@ export interface LeadResponseSettings {
   instantAlertsEnabled: boolean;
   autoReplyEnabled: boolean;
   autoReplyTemplate: string;
+  highValueThreshold: number | null;
+}
+
+// ---- Meta Pixel + Conversions API (058_meta_capi_high_value_leads.sql) ----
+export interface MetaCapiIntegration {
+  dataset_id: string;
+  access_token_last4: string;
+  test_event_code: string | null;
+  map_lead: boolean;
+  map_qualified_lead: boolean;
+  map_purchase: boolean;
+  status: 'untested' | 'ok' | 'error';
+  last_tested_at: string | null;
+  last_error: string | null;
+  created_at: string;
 }
 
 // ---- Team (members / invites) ---------------------------------------------

@@ -17,7 +17,7 @@
  * stored cents, so an admin's per-deal override and the catalog default go
  * through the exact same code path.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { withPlatform, withTenant, type Querier } from '../lib/db.js';
@@ -29,6 +29,7 @@ import { newSessionToken, hashToken, hashPassword, audit, SESSION_COOKIE, SESSIO
 import { sendEmail } from '../lib/email.js';
 import { growthScanReportEmail, paymentLinkEmail } from '../lib/emailTemplates.js';
 import { sendInstantLeadAlert } from '../lib/leadAlert.js';
+import { sendOrgMetaEvent } from '../lib/metaCapi.js';
 
 const APP_BASE_URL = process.env.APP_BASE_URL ?? 'https://app.venturelyx.com';
 const INTAKE_TOKEN_TTL_DAYS = 14;
@@ -254,7 +255,13 @@ export default async function growthScanRoutes(app: FastifyInstance) {
     config: { rateLimit: { max: 5, timeWindow: '30 minutes', hook: 'preHandler', keyGenerator: unlockKeyGenerator } },
   }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const { email } = z.object({ email: z.string().trim().toLowerCase().email() }).parse(req.body);
+    const { email, eventId: bodyEventId } = z.object({
+      email: z.string().trim().toLowerCase().email(),
+      // Dedup with the page's own browser Meta Pixel, when it has one
+      // (the new ad landing page's results page, docs/help's Meta Pixel article).
+      eventId: z.string().trim().max(200).optional(),
+    }).parse(req.body);
+    const eventId = bodyEventId ?? randomUUID();
 
     await withPlatform(async (q) => {
       const org = await q.one<{ id: string; name: string }>(
@@ -286,6 +293,13 @@ export default async function growthScanRoutes(app: FastifyInstance) {
            VALUES ($1,$2,$3,$4,'new_scan','open')`,
           [id, pipeline!.id, party!.id, `${org.name} — Growth Scan`],
         );
+        // Only meaningful once this prospect org has converted to a real
+        // customer and connected its own Meta integration — a no-op
+        // (sendOrgMetaEvent's own "no integration saved" early-return)
+        // for every scan before that, same as a brand-new org's first-ever
+        // intake today. Cheap enough not to special-case away.
+        await sendOrgMetaEvent(q, id, { eventName: 'Lead', eventId, email }, { partyId: party!.id })
+          .catch((err) => req.log.error({ err }, 'meta capi lead send failed (scan org)'));
       }
 
       const health = await latestHealthScore(q, id);
@@ -317,8 +331,68 @@ export default async function growthScanRoutes(app: FastifyInstance) {
             message: `Unlocked the growth scan report for ${result.scannedHost} with ${email}.`,
           }),
         ).catch((err) => req.log.error({ err }, 'growth scan lead alert failed'));
+
+        // Part 3 (Venturelyx's own funnel): the scan form on the ad
+        // landing page is this same unlock endpoint — this is the
+        // server-side "Lead" half of its browser-pixel counterpart,
+        // same event_id for Meta's own dedup.
+        await withPlatform((q) =>
+          sendOrgMetaEvent(q, result.venturelyxOrgId!, { eventName: 'Lead', eventId, email }, {
+            partyId: result.venturelyxLead!.id,
+          }),
+        ).catch((err) => req.log.error({ err }, 'meta capi lead send failed (venturelyx)'));
       }
     });
+
+    return { ok: true };
+  });
+
+  // Part 3 (Venturelyx's own funnel): the results page's "Have us set it
+  // up" CTA — a request form only, no prices shown or touched here.
+  // Always records under the internal venturelyx org, same as the
+  // unlock flow above, tagged 'white-glove' so the leads console can
+  // tell these apart from a self-unlock. No Meta event of its own —
+  // this is downstream of the Lead the unlock already sent.
+  app.post('/growth-scan/:id/request-setup', {
+    config: { rateLimit: { max: 5, timeWindow: '30 minutes', hook: 'preHandler', keyGenerator: unlockKeyGenerator } },
+  }, async (req) => {
+    z.object({ id: z.string().uuid() }).parse(req.params);
+    const { email, name, phone, notes } = z.object({
+      email: z.string().trim().toLowerCase().email(),
+      name: z.string().trim().min(1).max(200),
+      phone: z.string().trim().max(40).optional(),
+      notes: z.string().trim().max(2000).optional(),
+    }).parse(req.body);
+
+    const result = await withPlatform(async (q) => {
+      const venturelyx = await q.one<{ id: string }>(`SELECT id FROM organizations WHERE slug = 'venturelyx'`);
+      if (!venturelyx) throw new HttpError(404, 'Not available right now', 'not_found');
+
+      const lead = await findOrCreateVenturelyxLead(q, venturelyx.id, email, name);
+      await q.exec(
+        `UPDATE parties SET tags = array(SELECT DISTINCT unnest(tags || '{white-glove}'))
+          WHERE id = $1`,
+        [lead.id],
+      );
+      if (phone) {
+        await q.exec(
+          `INSERT INTO party_contacts (org_id, party_id, channel, value, is_primary)
+           VALUES ($1,$2,'phone',$3,false)
+           ON CONFLICT (org_id, party_id, channel, value) DO NOTHING`,
+          [venturelyx.id, lead.id, phone],
+        );
+      }
+      return { venturelyxOrgId: venturelyx.id, leadId: lead.id };
+    });
+
+    await withPlatform((q) =>
+      sendInstantLeadAlert(q, result.venturelyxOrgId, {
+        partyId: result.leadId,
+        name,
+        source: 'Growth Scan — white-glove request',
+        message: notes ?? `${name} <${email}> asked us to set it up for them.`,
+      }),
+    ).catch((err) => req.log.error({ err }, 'white-glove request alert failed'));
 
     return { ok: true };
   });
@@ -637,6 +711,10 @@ export default async function growthScanRoutes(app: FastifyInstance) {
     full_name: z.string().trim().min(1).max(200),
     business_name: z.string().trim().min(1).max(200),
     website_url: z.string().trim().url().optional(),
+    // Dedup token for the browser Meta Pixel's CompleteRegistration on
+    // get-started/page.tsx — same id, server-side CompleteRegistration
+    // below (Part 3, Venturelyx's own funnel).
+    eventId: z.string().trim().max(200).optional(),
   });
 
   app.post('/growth-scan/self-service', {
@@ -712,6 +790,20 @@ export default async function growthScanRoutes(app: FastifyInstance) {
     if (!created) throw new HttpError(401, 'Email or password is incorrect', 'bad_credentials');
 
     reply.setCookie(SESSION_COOKIE, token, sessionCookieOptions());
+
+    // Part 3 (Venturelyx's own funnel): CompleteRegistration, server-side,
+    // against the internal venturelyx org's Meta integration — matches
+    // get-started/page.tsx's browser Pixel call by event ID. Best-effort,
+    // after the signup itself has already fully committed above.
+    await withPlatform(async (q) => {
+      const venturelyx = await q.one<{ id: string }>(`SELECT id FROM organizations WHERE slug = 'venturelyx'`);
+      if (venturelyx) {
+        await sendOrgMetaEvent(q, venturelyx.id, {
+          eventName: 'CompleteRegistration', eventId: body.eventId ?? randomUUID(), email: body.email,
+        });
+      }
+    }).catch((err) => req.log.error({ err }, 'meta capi CompleteRegistration send failed'));
+
     return { ok: true, orgId: created.orgId, requiresApproval: created.requiresApproval };
   });
 

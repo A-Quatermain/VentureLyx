@@ -5,6 +5,10 @@ if (!API_BASE) {
   throw new Error('NEXT_PUBLIC_API_BASE is not set');
 }
 
+// get-started/thank-you/page.tsx's final hop into the logged-in app, after
+// Stripe Checkout, from the public marketing host.
+export const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_BASE_URL ?? 'https://app.venturelyx.com';
+
 // Server components only (lib/session.ts). The web container and the api
 // container sit on the same Docker network — going out through
 // api.venturelyx.com and back in for every SSR request means every page

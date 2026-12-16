@@ -172,6 +172,11 @@ services:
         # must be the LAN address + staging api's port, not the internal
         # Docker network name.
         NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE}
+        # Leave unset in infra/staging/.env to test with the pixel off
+        # (its default, same as prod with no META_PIXEL_ID set).
+        NEXT_PUBLIC_META_PIXEL_ID: ${META_PIXEL_ID:-}
+        # Same single-host stack as the api's own APP_BASE_URL above.
+        NEXT_PUBLIC_APP_BASE_URL: ${APP_BASE_URL}
     image: venturelyx/web:staging
     container_name: vx-staging-web
     restart: unless-stopped

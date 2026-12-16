@@ -162,13 +162,13 @@ export function onboardingWelcomeEmail(orgName: string, setPasswordUrl: string):
 // are a stranger's own form submission, escaped before interpolation
 // (see escapeHtml's own comment above).
 export function leadOwnerAlertEmail(input: {
-  name: string; source: string; message: string | null; leadUrl: string;
+  name: string; source: string; message: string | null; leadUrl: string; isHighValue?: boolean;
 }): RenderedEmail {
   const name = escapeHtml(input.name);
   const source = escapeHtml(input.source);
   const message = input.message ? escapeHtml(input.message) : null;
   return {
-    subject: `New lead: ${input.name}`,
+    subject: input.isHighValue ? `HIGH-VALUE: New lead: ${input.name}` : `New lead: ${input.name}`,
     html: layout(`
       <p><strong>${name}</strong> just came in via ${source}.</p>
       ${message ? `<p style="background:#f4f4f7;border-radius:8px;padding:12px 16px;color:#374151;">${message}</p>` : ''}

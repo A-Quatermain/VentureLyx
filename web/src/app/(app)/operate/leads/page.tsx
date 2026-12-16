@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { mutate } from 'swr';
-import { ChatCircleText, Robot, Sparkle, User } from '@phosphor-icons/react';
+import { ChatCircleText, Robot, Sparkle, Star, User } from '@phosphor-icons/react';
 import { useApi } from '@/lib/useApi';
 import { apiFetch, ApiError } from '@/lib/api';
 import type { Lead, ReplyTag } from '@/lib/types';
@@ -121,6 +121,12 @@ function LeadCard({
             <Link href={`/operate/customers/${lead.id}`} className="text-sm font-semibold hover:underline">
               {lead.display_name}
             </Link>
+            {lead.is_high_value && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-600">
+                <Star size={11} weight="fill" />
+                High-value
+              </span>
+            )}
             {lead.reply_tag && (
               <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${TAG_TONE[lead.reply_tag]}`}>
                 {lead.reply_tag_source === 'ai' ? <Robot size={11} weight="bold" /> : <User size={11} weight="bold" />}

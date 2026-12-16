@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { MetaPixel, metaEventId, trackMetaEvent } from '@/components/MetaPixel';
 
 const inputCls =
   'min-h-[42px] rounded-lg border border-border bg-background px-3 text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20';
@@ -34,13 +35,15 @@ export default function GetStartedPage() {
     }
     setBusy(true);
     try {
+      const registrationEventId = metaEventId();
       const result = await apiFetch<SignupResponse>('/growth-scan/self-service', {
         method: 'POST',
         body: JSON.stringify({
           business_name: businessName, website_url: websiteUrl || undefined,
-          full_name: fullName, email, password,
+          full_name: fullName, email, password, eventId: registrationEventId,
         }),
       });
+      trackMetaEvent('CompleteRegistration', registrationEventId);
 
       if (result.requiresApproval) {
         setPendingApproval(true);
@@ -51,8 +54,10 @@ export default function GetStartedPage() {
       // Platform ($129/mo) is self-service — go straight to Stripe
       // Checkout. The webhook that fires on successful payment is what
       // actually flips this org out of 'prospect' and unlocks the app.
+      // eventId here is StartTrial's, fired from get-started/thank-you
+      // once Checkout succeeds and we're back on a public page.
       const { url } = await apiFetch<{ url: string }>('/billing/checkout', {
-        method: 'POST', body: JSON.stringify({ lookupKeys: ['platform_monthly'] }),
+        method: 'POST', body: JSON.stringify({ lookupKeys: ['platform_monthly'], eventId: metaEventId() }),
       });
       window.location.href = url;
     } catch (err) {
@@ -63,6 +68,7 @@ export default function GetStartedPage() {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background p-6">
+      <MetaPixel />
       <Card className="w-full max-w-sm p-8">
         <p className="font-display text-lg font-bold tracking-tight">Get started with Platform</p>
         <p className="mt-1 text-sm text-muted-foreground">$129/mo. Self-service — no sales call needed.</p>

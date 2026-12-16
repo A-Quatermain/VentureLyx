@@ -1215,6 +1215,7 @@ export default async function dataRoutes(app: FastifyInstance) {
         `SELECT p.id, p.display_name, p.lifecycle, p.city, p.last_activity_at,
                 p.first_seen_at, t.channel, t.source,
                 p.owner_user_id, p.reply_tag, p.reply_tag_source, u.full_name AS owner_name,
+                p.is_high_value, p.budget_min::text AS budget_min, p.budget_max::text AS budget_max,
                 (SELECT value FROM party_contacts
                   WHERE party_id = p.id AND channel = 'phone' AND is_primary LIMIT 1) AS phone,
                 d.title AS deal_title, d.value::text AS deal_value,
@@ -1234,7 +1235,7 @@ export default async function dataRoutes(app: FastifyInstance) {
               ) lr ON true
           WHERE p.is_lead AND p.deleted_at IS NULL
             AND ($1::app.reply_tag IS NULL OR p.reply_tag = $1)
-          ORDER BY ${order}
+          ORDER BY p.is_high_value DESC, ${order}
           LIMIT 500`,
         [tag ?? null],
       ),

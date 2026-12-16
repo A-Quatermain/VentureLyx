@@ -9,6 +9,7 @@ import { WaitlistCTA } from '@/components/WaitlistCTA';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { VideoHero } from '@/components/VideoHero';
 import { ImageCarousel } from '@/components/ImageCarousel';
+import { MetaPixel } from '@/components/MetaPixel';
 import { MODULES, type ModuleInfo } from '@/lib/modules';
 import { TIERS } from '@/lib/pricing';
 
@@ -171,6 +172,7 @@ export default async function LandingPage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
+      <MetaPixel />
       <header className="sticky top-0 z-30 border-b border-border bg-background/80 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
           {/* Theme-aware pair, not one image: logo-full.png's navy wordmark
@@ -459,7 +461,7 @@ export default async function LandingPage() {
       </section>
 
       <footer className="border-t border-border py-8 text-center text-xs text-muted-foreground">
-        © 2026 Venturelyx · We build businesses, not websites.
+        © 2026 Venturelyx · We build businesses, not websites. · <Link href="/privacy" className="underline hover:text-foreground">Privacy policy</Link>
       </footer>
     </div>
   );

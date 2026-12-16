@@ -28,7 +28,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { withPlatform, withTenant, type Querier } from '../lib/db.js';
 import { findOrCreateParty, getOrCreateDefaultPipeline } from '../lib/growPromote.js';
 import { logTimeline } from '../lib/timeline.js';
@@ -37,10 +37,12 @@ import { checkRateLimit } from '../lib/redis.js';
 import { isModuleEnabled } from '../lib/moduleAccess.js';
 import { sendInstantLeadAlert } from '../lib/leadAlert.js';
 import { maybeSendAutoReply } from '../lib/leadAutoReply.js';
+import { resolveBudget } from '../lib/budgetParser.js';
+import { sendOrgMetaEvent } from '../lib/metaCapi.js';
 
 export const hashIntakeKey = (key: string) => createHash('sha256').update(key).digest('hex');
 
-const RESERVED_DETAIL_KEYS = new Set(['name', 'email', 'phone', 'reference', 'stage']);
+const RESERVED_DETAIL_KEYS = new Set(['name', 'email', 'phone', 'reference', 'stage', 'company', 'budget', 'timeline']);
 
 const intakeInput = z.object({
   name: z.string().trim().min(1).max(200),
@@ -48,6 +50,20 @@ const intakeInput = z.object({
   phone: z.string().trim().max(40).optional(),
   reference: z.string().trim().min(1).max(100),
   stage: z.string().trim().max(50).optional(),
+  // Structured high-value-lead fields (backward compatible — an org
+  // whose website form never sends these keeps working exactly as
+  // before; resolveBudget() also tries to pull `budget` out of free
+  // text inside `details` when this is absent, see lib/budgetParser.ts).
+  company: z.string().trim().max(200).optional(),
+  budget: z.union([
+    z.string().trim().max(200),
+    z.object({ min: z.number().nonnegative(), max: z.number().nonnegative().nullable().optional() }),
+  ]).optional(),
+  timeline: z.string().trim().max(200).optional(),
+  // Dedup key with the org's own browser Meta Pixel, when it has one —
+  // see docs/help's Meta Pixel article. A caller with no pixel of its
+  // own just omits this; sendOrgMetaEvent always gets *a* value either way.
+  eventId: z.string().trim().max(200).optional(),
   details: z.record(z.string(), z.unknown()).optional(),
   // Optional honeypot: a hidden field the org's own website form can wire
   // up (invisible to a real visitor, irresistible to a bot that fills in
@@ -101,11 +117,20 @@ export default async function operateIntakeRoutes(app: FastifyInstance) {
     // got turned off keeps its intake key but the key stops accepting
     // leads, same as every other Operate surface.
     const org = await withPlatform((q) =>
-      q.one<{ modules: Record<string, boolean> | null }>(`SELECT modules FROM organizations WHERE id = $1`, [orgId]),
+      q.one<{ modules: Record<string, boolean> | null; settings: Record<string, unknown> | null }>(
+        `SELECT modules, settings FROM organizations WHERE id = $1`, [orgId],
+      ),
     );
     if (!isModuleEnabled(org?.modules, 'operate', false)) {
       throw new HttpError(403, 'The operate module is turned off for this business.', 'module_disabled');
     }
+
+    const highValueThreshold = org?.settings?.high_value_budget_threshold as number | undefined;
+    const budget = resolveBudget(body.budget, body.details);
+    // "high-value if the range's lower bound >= the threshold" — the
+    // spec's own ITLocalBiz example ($10k threshold, $3k-$50k ranges).
+    const isHighValue = budget != null && highValueThreshold != null && budget.min >= highValueThreshold;
+    const eventId = body.eventId ?? randomUUID();
 
     const result = await withTenant({ orgId, userId: null, isStaff: false }, async (q) => {
       await q.exec(`UPDATE operate_intake_keys SET last_used_at = now() WHERE id = $1`, [keyRow.id]);
@@ -137,9 +162,17 @@ export default async function operateIntakeRoutes(app: FastifyInstance) {
       // erase whatever's already there.
       const cleanDetails = { ...(body.details ?? {}) };
       for (const key of RESERVED_DETAIL_KEYS) delete cleanDetails[key];
+      if (body.timeline) cleanDetails.timeline = body.timeline;
+
       await q.exec(
-        `UPDATE parties SET custom = custom || $2::jsonb, is_lead = true, last_activity_at = now() WHERE id = $1`,
-        [party.id, JSON.stringify(cleanDetails)],
+        `UPDATE parties SET
+            custom = custom || $2::jsonb, is_lead = true, last_activity_at = now(),
+            company_name = COALESCE($3, company_name),
+            budget_min = COALESCE($4, budget_min),
+            budget_max = COALESCE($5, budget_max),
+            is_high_value = CASE WHEN $4::numeric IS NOT NULL THEN $6 ELSE is_high_value END
+          WHERE id = $1`,
+        [party.id, JSON.stringify(cleanDetails), body.company ?? null, budget?.min ?? null, budget?.max ?? null, isHighValue],
       );
 
       const pipeline = await getOrCreateDefaultPipeline(q);
@@ -188,8 +221,15 @@ export default async function operateIntakeRoutes(app: FastifyInstance) {
       await withTenant({ orgId, userId: null, isStaff: false }, async (q) => {
         await sendInstantLeadAlert(q, orgId, {
           partyId: result.partyId, name: body.name, source: 'Website intake',
-          message: body.details ? JSON.stringify(body.details) : null,
+          message: body.details ? JSON.stringify(body.details) : null, isHighValue,
         }).catch((err) => req.log.error({ err }, 'instant lead alert failed'));
+
+        // Only for leads from website forms/Growth Scan, never imported
+        // lists — this route is exactly that boundary, so no extra check
+        // needed here beyond "a genuinely new lead."
+        await sendOrgMetaEvent(q, orgId, {
+          eventName: 'Lead', eventId, email: body.email, phone: body.phone,
+        }, { partyId: result.partyId }).catch((err) => req.log.error({ err }, 'meta capi lead send failed'));
 
         await maybeSendAutoReply(q, orgId, {
           partyId: result.partyId, email: body.email, isSpam: !!body.honeypot,

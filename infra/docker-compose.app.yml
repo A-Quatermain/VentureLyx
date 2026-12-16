@@ -105,6 +105,9 @@ services:
       context: ../web
       args:
         NEXT_PUBLIC_API_BASE: https://api.venturelyx.com/v1
+        # Public pages only (components/MetaPixel.tsx) — empty disables it.
+        NEXT_PUBLIC_META_PIXEL_ID: ${META_PIXEL_ID:-}
+        NEXT_PUBLIC_APP_BASE_URL: https://app.venturelyx.com
     image: venturelyx/web:latest
     container_name: vx-web
     restart: unless-stopped

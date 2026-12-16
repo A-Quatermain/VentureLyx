@@ -11,7 +11,7 @@ import type {
   OrgProfile, AISettingsResponse, AIProviderPreference, AIFeature, AIModelOverride, AIProvider,
   ServiceArea, GscStatus, GrowSenderProfile, BillingStatus, GrowAlternateChannelSettings, GrowMailbox,
   OperateIntakeKey, OperateIntakeKeyCreated, LeadSourceSettings, LeadSourceProviderKey, LeadResponseSettings,
-  EmailVerifyProviderKey,
+  EmailVerifyProviderKey, MetaCapiIntegration,
 } from '@/lib/types';
 import type { MeResponse } from '@/lib/types';
 import { PageHeader } from '@/components/Primitives';
@@ -71,6 +71,7 @@ export default function SettingsPage() {
         <OperateIntakeKeysCard canEdit={canEdit} />
         <LeadResponseSettingsCard canEdit={canEdit} orgName={org?.name ?? 'your business'} />
         <GscCard canEdit={canEdit} />
+        <MetaCapiCard canEdit={canEdit} />
         <AICard canEdit={canEdit} />
       </div>
     </div>
@@ -1265,6 +1266,7 @@ function LeadResponseSettingsCard({ canEdit, orgName }: { canEdit: boolean; orgN
           instantAlertsEnabled: draft.instantAlertsEnabled,
           autoReplyEnabled: draft.autoReplyEnabled,
           autoReplyTemplate: draft.autoReplyTemplate,
+          highValueThreshold: draft.highValueThreshold,
         }),
       });
       await mutate(LEAD_SETTINGS_KEY);
@@ -1343,6 +1345,28 @@ function LeadResponseSettingsCard({ canEdit, orgName }: { canEdit: boolean; orgN
             </div>
           )}
 
+          <div className="mt-4 border-t border-border pt-3">
+            <label className="block">
+              <span className="text-sm font-medium">High-priority budget threshold</span>
+              <span className="block text-xs text-muted-foreground">
+                A lead whose budget is at or above this gets a High-value badge, sorts first in your leads
+                list, and its instant alert subject starts with &quot;HIGH-VALUE&quot;. Leave blank to turn this off.
+              </span>
+              <div className="mt-2 flex items-center gap-1">
+                <span className="text-sm text-muted-foreground">$</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={100}
+                  value={draft.highValueThreshold ?? ''}
+                  onChange={(e) => setDraft({ ...draft, highValueThreshold: e.target.value === '' ? null : Number(e.target.value) })}
+                  placeholder="e.g. 10000"
+                  className="w-40 rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                />
+              </div>
+            </label>
+          </div>
+
           {canEdit && (
             <div className="mt-4 flex items-center gap-3">
               <Button onClick={onSave} disabled={saving}>
@@ -1353,6 +1377,197 @@ function LeadResponseSettingsCard({ canEdit, orgName }: { canEdit: boolean; orgN
           )}
           {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
         </fieldset>
+      )}
+    </Card>
+  );
+}
+
+const META_CAPI_KEY = '/settings/integrations/meta-capi';
+
+function MetaCapiCard({ canEdit }: { canEdit: boolean }) {
+  const { data, isLoading } = useApi<MetaCapiIntegration | null>(META_CAPI_KEY);
+  const [datasetId, setDatasetId] = useState('');
+  const [tokenDraft, setTokenDraft] = useState('');
+  const [testEventCode, setTestEventCode] = useState('');
+  const [mapLead, setMapLead] = useState(true);
+  const [mapQualifiedLead, setMapQualifiedLead] = useState(true);
+  const [mapPurchase, setMapPurchase] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; detail: string | null } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!data) return;
+    setDatasetId(data.dataset_id);
+    setTestEventCode(data.test_event_code ?? '');
+    setMapLead(data.map_lead);
+    setMapQualifiedLead(data.map_qualified_lead);
+    setMapPurchase(data.map_purchase);
+  }, [data]);
+
+  if (!canEdit) return null;
+
+  async function onSave() {
+    if (!datasetId.trim()) return;
+    setSaving(true);
+    setActionError(null);
+    try {
+      await apiFetch(META_CAPI_KEY, {
+        method: 'PUT',
+        body: JSON.stringify({
+          datasetId: datasetId.trim(),
+          accessToken: tokenDraft.trim() || undefined,
+          testEventCode: testEventCode.trim() || null,
+          mapLead, mapQualifiedLead, mapPurchase,
+        }),
+      });
+      setTokenDraft('');
+      setTestResult(null);
+      await mutate(META_CAPI_KEY);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Could not save this integration.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function onTest() {
+    setTesting(true);
+    setActionError(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; detail: string | null }>(`${META_CAPI_KEY}/test`, { method: 'POST' });
+      setTestResult(res);
+      await mutate(META_CAPI_KEY);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Could not send a test event.');
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function onRemove() {
+    setRemoving(true);
+    setActionError(null);
+    try {
+      await apiFetch(META_CAPI_KEY, { method: 'DELETE' });
+      setDatasetId('');
+      setTestEventCode('');
+      setTestResult(null);
+      await mutate(META_CAPI_KEY);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Could not remove this integration.');
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center gap-2">
+        <ChartBar size={18} className="text-primary" />
+        <p className="font-display text-lg font-bold tracking-tight">Meta Pixel + Conversions API</p>
+      </div>
+      <p className="mb-4 text-xs text-muted-foreground">
+        Sends new leads, qualified leads, and won deals from this business to your Meta (Facebook/Instagram)
+        ad account server-side, matched to your browser Pixel by event ID for deduplication. Only leads from
+        your website forms or a Growth Scan are sent — never an imported list. See the Help Center article
+        for setup.
+      </p>
+
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          {data && (
+            <div className="mb-4 rounded-lg border border-border p-3 text-sm">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">Token ending •••{data.access_token_last4}</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                  data.status === 'ok' ? 'bg-success/10 text-success'
+                  : data.status === 'untested' ? 'bg-muted text-muted-foreground'
+                  : 'bg-destructive/10 text-destructive'
+                }`}>
+                  {data.status === 'ok' ? 'Working' : data.status === 'untested' ? 'Not tested yet' : 'Could not send'}
+                </span>
+              </div>
+              {data.last_tested_at && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  last tested {new Date(data.last_tested_at).toLocaleDateString()}
+                </p>
+              )}
+              {data.last_error && <p className="mt-1 text-xs text-destructive">{data.last_error}</p>}
+              <div className="mt-3 flex items-center gap-2">
+                <Button variant="ghost" onClick={onTest} disabled={testing}>{testing ? 'Sending…' : 'Send test event'}</Button>
+                <Button variant="ghost" onClick={onRemove} disabled={removing}>{removing ? 'Removing…' : 'Remove'}</Button>
+                {testResult && (
+                  <span className={`text-xs ${testResult.ok ? 'text-success' : 'text-destructive'}`}>
+                    {testResult.ok ? 'Meta accepted the test event.' : testResult.detail}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Dataset / Pixel ID</label>
+              <input
+                type="text"
+                value={datasetId}
+                onChange={(e) => setDatasetId(e.target.value)}
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                {data ? 'Replace CAPI access token' : 'CAPI access token'}
+              </label>
+              <input
+                type="password"
+                value={tokenDraft}
+                onChange={(e) => setTokenDraft(e.target.value)}
+                placeholder={data ? 'Leave blank to keep current token' : ''}
+                autoComplete="new-password"
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Test event code (optional)</label>
+              <input
+                type="text"
+                value={testEventCode}
+                onChange={(e) => setTestEventCode(e.target.value)}
+                placeholder="TEST12345"
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-4 text-sm">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={mapLead} onChange={(e) => setMapLead(e.target.checked)}
+                className="h-4 w-4 rounded border-border accent-[hsl(var(--primary))]" />
+              New lead → Lead
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={mapQualifiedLead} onChange={(e) => setMapQualifiedLead(e.target.checked)}
+                className="h-4 w-4 rounded border-border accent-[hsl(var(--primary))]" />
+              Qualified → QualifiedLead
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={mapPurchase} onChange={(e) => setMapPurchase(e.target.checked)}
+                className="h-4 w-4 rounded border-border accent-[hsl(var(--primary))]" />
+              Won → Purchase
+            </label>
+          </div>
+
+          <div className="mt-3">
+            <Button onClick={onSave} disabled={saving || !datasetId.trim()}>{saving ? 'Saving…' : 'Save'}</Button>
+          </div>
+          {actionError && <p className="mt-2 text-sm text-destructive">{actionError}</p>}
+        </>
       )}
     </Card>
   );
