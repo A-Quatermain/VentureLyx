@@ -449,7 +449,23 @@ export default async function billingRoutes(app: FastifyInstance) {
             break;
           }
           case 'invoice.paid': {
-            await notifyBillingEmail(event.data.object as Stripe.Invoice, 'paid');
+            // Mirrors invoice.payment_failed above: a paid invoice unlocks
+            // the org on its own now, rather than relying on a companion
+            // customer.subscription.updated landing too — found via
+            // testBillingWebhook.ts, which showed invoice.paid alone did
+            // nothing but send a receipt. Stripe normally fires both for a
+            // successful retry, but nothing guarantees that ordering or
+            // delivery. syncSubscriptionFromStripe() re-derives from the
+            // subscription's own current state on every call, so this is
+            // idempotent no matter how many of these land for the same
+            // transition, and it sends no email of its own — the receipt
+            // below still fires exactly once per invoice.paid event
+            // (stripe_events dedup, above, already covers a true replay).
+            const invoice = event.data.object as Stripe.Invoice;
+            const subField = invoice.parent?.subscription_details?.subscription;
+            const subId = typeof subField === 'string' ? subField : subField?.id;
+            if (subId) await syncSubscriptionFromStripe(subId);
+            await notifyBillingEmail(invoice, 'paid');
             break;
           }
           default:

@@ -129,6 +129,14 @@ async function main() {
         parent: { subscription_details: { subscription: subId } },
       } },
     };
+    // By the time a real invoice.paid fires, the subscription Stripe would
+    // hand back on retrieve() is already active — matching that here, not
+    // leaving the org's org still-past_due stub from scenario A in place.
+    stripe.subscriptions.retrieve = (async (id: string) => {
+      if (id !== subId) throw new Error(`unexpected subscription id in test: ${id}`);
+      return fakeSub({ id, status: 'active', orgId, lookupKey: 'platform_monthly', customer: custId });
+    }) as unknown as typeof stripe.subscriptions.retrieve;
+
     const sigB1 = sign(eventB1);
     const resB1 = await app.inject({
       method: 'POST', url: '/billing/webhook', payload: sigB1.payload,
@@ -136,19 +144,25 @@ async function main() {
     });
     check('invoice.paid: handler returns 200', resB1.statusCode === 200, `got ${resB1.statusCode}: ${resB1.body}`);
 
-    const orgAfterB1 = await withPlatform((q) => q.one<{ status: string }>(
-      `SELECT status FROM organizations WHERE id = $1`, [orgId]));
+    const orgAfterB1 = await withPlatform((q) => q.one<{ status: string; locked_at: string | null }>(
+      `SELECT status, locked_at FROM organizations WHERE id = $1`, [orgId]));
     check(
-      'invoice.paid ALONE does not unlock the org — its handler only sends a receipt email, it never calls syncSubscriptionFromStripe (see routes/billing.ts\'s switch); the real unlock path is B2 below',
-      orgAfterB1?.status === 'paused',
+      'invoice.paid ALONE unlocks the org — it now calls syncSubscriptionFromStripe itself, not just a receipt email, so it no longer depends on a companion customer.subscription.updated landing too',
+      orgAfterB1?.status === 'onboarding' && orgAfterB1?.locked_at === null,
     );
 
-    // ---- B2: customer.subscription.updated -> active (the actual unlock path) ----
-    stripe.subscriptions.retrieve = (async (id: string) => {
-      if (id !== subId) throw new Error(`unexpected subscription id in test: ${id}`);
-      return fakeSub({ id, status: 'active', orgId, lookupKey: 'platform_monthly', customer: custId });
-    }) as unknown as typeof stripe.subscriptions.retrieve;
+    const subAfterB1 = await withPlatform((q) => q.one<{ status: string; ever_active_at: string | null }>(
+      `SELECT status, ever_active_at FROM billing_subscriptions WHERE org_id = $1`, [orgId]));
+    check('billing_subscriptions.status = active, ever_active_at stamped',
+      subAfterB1?.status === 'active' && subAfterB1?.ever_active_at != null);
 
+    const receiptsAfterB1 = await withPlatform((q) => q.one<{ n: string }>(
+      `SELECT count(*) AS n FROM email_log WHERE to_address = 'billing-webhook-test@example.com' AND template = 'billing_receipt'`));
+    check('exactly one receipt email logged for the one invoice.paid event', Number(receiptsAfterB1?.n) === 1);
+
+    // ---- B2: customer.subscription.updated for the SAME transition — must
+    // not double-apply or send a second receipt (that case sends no email
+    // at all) ----
     const eventB2 = { id: `evt_test_b2_${suffix}`, type: 'customer.subscription.updated', data: { object: { id: subId } } };
     const sigB2 = sign(eventB2);
     const resB2 = await app.inject({
@@ -159,13 +173,18 @@ async function main() {
 
     const orgAfterB2 = await withPlatform((q) => q.one<{ status: string; locked_at: string | null }>(
       `SELECT status, locked_at FROM organizations WHERE id = $1`, [orgId]));
-    check('subscription becoming active unlocks the org (status back to onboarding, locked_at cleared)',
+    check('a companion subscription.updated for the same active state leaves the org in the same unlocked state (idempotent)',
       orgAfterB2?.status === 'onboarding' && orgAfterB2?.locked_at === null);
 
     const subAfterB2 = await withPlatform((q) => q.one<{ status: string; ever_active_at: string | null }>(
       `SELECT status, ever_active_at FROM billing_subscriptions WHERE org_id = $1`, [orgId]));
-    check('billing_subscriptions.status = active, ever_active_at stamped',
+    check('billing_subscriptions.status still active, ever_active_at unchanged (same end state either event order)',
       subAfterB2?.status === 'active' && subAfterB2?.ever_active_at != null);
+
+    const receiptsAfterB2 = await withPlatform((q) => q.one<{ n: string }>(
+      `SELECT count(*) AS n FROM email_log WHERE to_address = 'billing-webhook-test@example.com' AND template = 'billing_receipt'`));
+    check('still exactly one receipt email after the companion event — no double email',
+      Number(receiptsAfterB2?.n) === 1, `count=${receiptsAfterB2?.n}`);
 
     // ---- C: customer.subscription.deleted, after having genuinely been active ----
     stripe.subscriptions.retrieve = (async (id: string) => {
