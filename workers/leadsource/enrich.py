@@ -47,7 +47,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -370,15 +369,17 @@ async def brave_search_transient(client: httpx.AsyncClient, query: str, api_key:
         return "error", []
 
 
-async def verify_email_zerobounce(client: httpx.AsyncClient, email: str) -> tuple[str | None, str | None]:
+async def verify_email_zerobounce(client: httpx.AsyncClient, email: str, api_key: str | None) -> tuple[str | None, str | None]:
     """Returns (status, detail). status is 'valid'|'risky'|'unknown' (a real
     verify ran), 'found_unverified' (couldn't verify — balance, error, no
     key), or 'discard' (ZeroBounce confidently says this mailbox doesn't
     work — the caller drops the email entirely rather than reporting a
-    known-bad address as a found contact)."""
-    api_key = os.environ.get("ZEROBOUNCE_API_KEY")
+    known-bad address as a found contact). api_key is this org's own
+    ZeroBounce key (email_verify_provider_keys, 056_email_verify_provider_key.sql)
+    — None means the org hasn't configured one, same "skip, don't fail"
+    treatment as a Brave key that isn't set (brave_search_transient above)."""
     if not api_key:
-        return "found_unverified", "no ZEROBOUNCE_API_KEY configured"
+        return "found_unverified", "no ZeroBounce key configured for this org"
     try:
         r = await client.get(
             "https://api.zerobounce.net/v2/validate",
@@ -443,6 +444,20 @@ def get_usable_provider_key(conn, org_id: str) -> dict | None:
     return {"key": key, "used_this_month": used}
 
 
+def get_zerobounce_key(conn, org_id: str) -> str | None:
+    with db.tenant_tx(conn, org_id) as cur:
+        cur.execute(
+            """SELECT key_enc, key_iv, key_tag FROM email_verify_provider_keys
+                WHERE org_id = %(org_id)s AND provider = 'zerobounce'
+                  AND revoked_at IS NULL AND status != 'invalid'""",
+            {"org_id": org_id},
+        )
+        row = cur.fetchone()
+    if not row:
+        return None
+    return vault.decrypt_secret(row["key_enc"], row["key_iv"], row["key_tag"])
+
+
 def record_brave_usage(conn, org_id: str, outcome: str) -> None:
     """Increments the usage counter (resetting it first if the calendar
     month has rolled over) and, on a definitive invalid/quota_exceeded
@@ -467,7 +482,7 @@ def record_brave_usage(conn, org_id: str, outcome: str) -> None:
         )
 
 
-async def enrich_one(client: httpx.AsyncClient, lead: dict, provider_key: dict | None) -> dict:
+async def enrich_one(client: httpx.AsyncClient, lead: dict, provider_key: dict | None, zerobounce_key: str | None) -> dict:
     raw = lead["raw"]
     name = raw.get("corp_name") or raw.get("name") or ""
     now = datetime.now(timezone.utc)
@@ -526,7 +541,7 @@ async def enrich_one(client: httpx.AsyncClient, lead: dict, provider_key: dict |
             result["phone"], result["phone_source"], result["phone_found_at"] = phone, "own_site", now
 
         if email:
-            verify_status, _detail = await verify_email_zerobounce(client, email)
+            verify_status, _detail = await verify_email_zerobounce(client, email, zerobounce_key)
             if verify_status == "discard":
                 pass  # ZeroBounce confidently says this mailbox doesn't work — don't report it as found
             else:
@@ -588,6 +603,7 @@ def save_enrichment(conn, org_id: str, lead_id: str, attempt_count_before: int, 
 async def run_enrichment(conn, org_id: str, max_leads: int) -> dict:
     leads = get_leads_to_enrich(conn, org_id, max_leads)
     provider_key = get_usable_provider_key(conn, org_id)
+    zerobounce_key = get_zerobounce_key(conn, org_id)
     brave_disabled_this_run = provider_key is None
 
     counts = {
@@ -603,7 +619,7 @@ async def run_enrichment(conn, org_id: str, max_leads: int) -> dict:
         for lead in leads:
             lead_started = datetime.now(timezone.utc)
             use_key = None if brave_disabled_this_run else provider_key
-            result = await enrich_one(client, lead, use_key)
+            result = await enrich_one(client, lead, use_key, zerobounce_key)
 
             if result["_brave_outcome"] is not None:
                 record_brave_usage(conn, org_id, result["_brave_outcome"])

@@ -61,7 +61,11 @@ downloaded as their own CSV with the reason for each.
 
 Verification runs automatically on import — you don't trigger it
 separately. It's what sorts contacts into "verified" vs. "unverified"
-vs. "held" in Reports.
+vs. "held" in Reports. The real per-mailbox check (valid/risky/unknown,
+not just a dead domain) needs your own ZeroBounce key — see
+[Verify emails with ZeroBounce](/help/modules/verify-emails-zerobounce).
+Without one, every contact that would've needed that check is marked
+unverified and held instead, same as a risky/unknown one.
 
 ### Build and run a campaign
 
@@ -125,9 +129,10 @@ crossed the safe threshold recently, stepping its daily cap down while
 it recovers. Reports shows the current cap next to the safe limit for
 every mailbox.
 
-**Contacts are stuck as "unverified."** They were uploaded but haven't
-been checked yet, or verification couldn't reach a confident result for
-that address. They won't send until resolved.
+**Contacts are stuck as "unverified."** Most often there's no ZeroBounce
+key saved (Settings), so the real per-mailbox check never ran — add a key,
+or open the campaign and click **Release held** once you've reviewed the
+list yourself. They won't send on their own until one of those happens.
 
 **I don't see Grow at all.** It isn't turned on for your business yet.
 See [Billing & plans](/help/modules/billing) to add it.

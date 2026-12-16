@@ -562,15 +562,19 @@ export default function GrowContactsImportPage() {
             <div className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
               <div className="text-center">
                 <p className="font-mono text-xl font-semibold tabular-nums text-success" data-numeric>{summary.validCount}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">Valid</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Valid (sends normally)</p>
               </div>
               <div className="text-center">
                 <p className="font-mono text-xl font-semibold tabular-nums text-warning" data-numeric>{summary.riskyCount}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">Risky (added, flagged)</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Risky (added, held)</p>
               </div>
               <div className="text-center">
                 <p className="font-mono text-xl font-semibold tabular-nums text-warning" data-numeric>{summary.unknownCount}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">Unknown (added, flagged)</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Unknown (added, held)</p>
+              </div>
+              <div className="text-center">
+                <p className="font-mono text-xl font-semibold tabular-nums text-warning" data-numeric>{summary.unverifiedCount}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Unverified (added, held)</p>
               </div>
               <div className="text-center">
                 <p className="font-mono text-xl font-semibold tabular-nums" data-numeric>{summary.roleAddressCount}</p>
@@ -579,8 +583,17 @@ export default function GrowContactsImportPage() {
             </div>
             <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
               Invalid addresses (dead domain, disposable, or provider-confirmed) are in &ldquo;Rejected&rdquo; above — they
-              won&rsquo;t be added at all.
+              won&rsquo;t be added at all. Risky, unknown, and unverified contacts are added but held — they won&rsquo;t
+              be sent to until released from the campaign page.
             </p>
+            {!summary.zeroBounceConfigured && (
+              <p className="border-t border-border bg-warning/5 px-4 py-2 text-xs text-muted-foreground">
+                No ZeroBounce key is saved for this business, so email verification was skipped —{' '}
+                {summary.unverifiedCount} contact{summary.unverifiedCount === 1 ? '' : 's'} above will be held.{' '}
+                <Link href="/settings" className="text-primary underline">Add a key in Settings</Link> to verify
+                automatically, or release held contacts yourself from the campaign page.
+              </p>
+            )}
           </Card>
 
           <Card className="p-0">
@@ -653,7 +666,7 @@ export default function GrowContactsImportPage() {
               { label: 'Skipped (active elsewhere)', value: result.skippedAlreadyInAnotherCampaign },
               { label: 'Suppressed (do-not-contact)', value: result.suppressed },
               { label: 'Enrolled', value: result.enrolled },
-              { label: 'Risky/unknown (flagged)', value: result.riskyCount + result.unknownCount },
+              { label: 'Held (risky/unknown/unverified)', value: result.riskyCount + result.unknownCount + result.unverifiedCount },
             ].map((s) => (
               <div key={s.label} className="rounded-lg border border-border px-4 py-3">
                 <p className="font-mono text-xl font-semibold tabular-nums" data-numeric>{s.value}</p>

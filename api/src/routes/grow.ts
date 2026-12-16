@@ -30,6 +30,7 @@ import {
 import { ingestFile } from '../lib/growContactImportXlsx.js';
 import { applyEmailVerification } from '../lib/growEmailVerify.js';
 import { enrollContacts } from '../lib/growEnroll.js';
+import { getOrgZeroBounceKey } from '../lib/emailVerifyProviderKey.js';
 import { classifyBounce } from '../lib/growBounceClassify.js';
 import { generateFallbackDraft } from '../lib/growFallbackDraft.js';
 import type { Querier } from '../lib/db.js';
@@ -833,6 +834,64 @@ export default async function growRoutes(app: FastifyInstance) {
       });
 
       return campaign;
+    });
+  });
+
+  // ---- Release held (unverified/risky/unknown email) enrollments -----------
+  //
+  // growEnroll.ts starts an enrollment 'held' instead of 'active' whenever
+  // its contact's email_verify_verdict isn't a confident 'valid' — no
+  // ZeroBounce key configured, a transient provider failure, or a
+  // risky/unknown verdict. growScheduler.ts's dueEnrollments() only ever
+  // selects state = 'active', so held enrollments never send on their own.
+  // This is the explicit, deliberate override: same two-call split as
+  // resume-info/resume above (a free read for the confirm dialog, a gated
+  // mutation for the actual action), same 'manager' gate and required
+  // `reason` — releasing contacts ZeroBounce couldn't vouch for is exactly
+  // as consequential as overriding a bounce/complaint circuit breaker.
+  app.get('/grow/campaigns/:id/held-info', async (req) => {
+    req.requireRole('viewer');
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+
+    return req.db(async (q) => {
+      const campaign = await q.one<{ id: string }>(`SELECT id FROM grow_campaigns WHERE id = $1`, [id]);
+      if (!campaign) throw new HttpError(404, 'Campaign not found', 'not_found');
+
+      const byReason = await q.rows<{ reason: string | null; n: string | number }>(
+        `SELECT gc.email_verify_reason AS reason, count(*) AS n
+           FROM grow_enrollments e JOIN grow_contacts gc ON gc.id = e.contact_id
+          WHERE e.campaign_id = $1 AND e.state = 'held'
+          GROUP BY gc.email_verify_reason
+          ORDER BY n DESC`,
+        [id],
+      );
+      const total = byReason.reduce((sum, r) => sum + Number(r.n), 0);
+      return { held: total, byReason: byReason.map((r) => ({ reason: r.reason ?? 'unknown', count: Number(r.n) })) };
+    });
+  });
+
+  app.post('/grow/campaigns/:id/release-held', async (req) => {
+    req.requireRole('manager');
+    const sess = req.requireAuth();
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const { reason } = resumeInput.parse(req.body);
+
+    return req.db(async (q) => {
+      const campaign = await q.one<{ id: string }>(`SELECT id FROM grow_campaigns WHERE id = $1`, [id]);
+      if (!campaign) throw new HttpError(404, 'Campaign not found', 'not_found');
+
+      const released = await q.rows<{ id: string }>(
+        `UPDATE grow_enrollments SET state = 'active', updated_at = now()
+          WHERE campaign_id = $1 AND state = 'held'
+        RETURNING id`,
+        [id],
+      );
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'grow_enrollments.released_held',
+        entityType: 'grow_campaigns', entityId: id, ip: req.ip,
+        diff: { reason, released: released.length },
+      });
+      return { released: released.length };
     });
   });
 
@@ -2744,8 +2803,9 @@ export default async function growRoutes(app: FastifyInstance) {
     const { records, note } = ingestFile(buffer, filename);
     const expanded = applyMapping(records, mapping);
     const processed = processRecords(expanded, req.ctx.orgId!);
+    const zeroBounceApiKey = await req.db((q) => getOrgZeroBounceKey(q));
     const { accepted, rejections } = await applyEmailVerification(
-      processed.accepted, processed.rejections, processed.acceptedLines,
+      processed.accepted, processed.rejections, processed.acceptedLines, zeroBounceApiKey,
     );
     const summary = summarize({ totalRows: expanded.length, accepted, rejections });
 
@@ -2787,6 +2847,7 @@ export default async function growRoutes(app: FastifyInstance) {
         dedupedExisting: Number(existingRow?.n ?? 0),
         skippedAlreadyInAnotherCampaign: Number(skippedRow?.n ?? 0),
         suppressed: Number(suppressedRow?.n ?? 0),
+        zeroBounceConfigured: zeroBounceApiKey !== null,
       };
     });
   });
@@ -2803,8 +2864,9 @@ export default async function growRoutes(app: FastifyInstance) {
     // Verification does real DNS/HTTP work — run it before opening the
     // transaction below, not inside it, so a slow provider call never
     // holds a DB connection idle.
+    const zeroBounceApiKey = await req.db((q) => getOrgZeroBounceKey(q));
     const { accepted, rejections } = await applyEmailVerification(
-      processed.accepted, processed.rejections, processed.acceptedLines,
+      processed.accepted, processed.rejections, processed.acceptedLines, zeroBounceApiKey,
     );
     const summary = summarize({ totalRows: expanded.length, accepted, rejections });
 

@@ -10,7 +10,8 @@ summary: Keys and passwords you give Venturelyx are encrypted and never shown ba
 
 Some features ask you for a credential that belongs to another service
 — an SMTP mailbox password, your own AI provider key, a Brave Search
-key for LeadSource. Here's what happens to it.
+key for LeadSource, a [ZeroBounce key](/help/modules/verify-emails-zerobounce)
+for email verification. Here's what happens to it.
 
 ## What it does
 

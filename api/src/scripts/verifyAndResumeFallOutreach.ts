@@ -50,7 +50,12 @@ async function main() {
   console.log(`Found ${contacts.length} active enrollments to verify.\n`);
   if (contacts.length === 0) return;
 
-  const outcomes = await verifyBatch(contacts.map((c) => ({ email: c.email, recipient_domain: c.recipient_domain })));
+  // Historical one-off (already run) — null here since verifyBatch() no
+  // longer reads a global ZeroBounce key; there's no org-key lookup wired
+  // into this script and it isn't meant to run again.
+  const outcomes = await verifyBatch(
+    contacts.map((c) => ({ email: c.email, recipient_domain: c.recipient_domain })), null,
+  );
 
   const buckets = { valid: [] as ActiveContact[], held: [] as ActiveContact[], removed: [] as ActiveContact[] };
   const reasonCounts = new Map<string, number>();

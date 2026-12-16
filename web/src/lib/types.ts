@@ -844,6 +844,11 @@ export interface GrowResumeInfo {
   min_sample: number;
 }
 
+export interface GrowHeldInfo {
+  held: number;
+  byReason: Array<{ reason: string; count: number }>;
+}
+
 // ---- GET /grow/campaigns/:id/stats — lifetime, not just today ------------
 export interface GrowCampaignStepStats {
   step_no: number;
@@ -1324,6 +1329,17 @@ export interface LeadSourceProviderKey {
   created_at: string;
 }
 
+// Shared by Grow (verify-on-import) and LeadSource (enrichment) — one
+// ZeroBounce key, one Settings card, for both.
+export interface EmailVerifyProviderKey {
+  key_last4: string;
+  status: 'untested' | 'ok' | 'invalid' | 'error';
+  last_credits: number | null;
+  last_tested_at: string | null;
+  last_error: string | null;
+  created_at: string;
+}
+
 // ---- Operate intake keys --------------------------------------------------
 export interface OperateIntakeKey {
   id: string;
@@ -1644,6 +1660,9 @@ export interface GrowImportSummary {
   validCount: number;
   riskyCount: number;
   unknownCount: number;
+  /** No ZeroBounce key configured, or the provider call itself failed —
+   *  enrolled, held (growEnroll.ts), same as risky/unknown. */
+  unverifiedCount: number;
   roleAddressCount: number;
 }
 
@@ -1653,6 +1672,10 @@ export interface GrowImportPreviewResponse extends GrowImportSummary {
   skippedAlreadyInAnotherCampaign: number;
   /** Already on this org's do-not-contact list — won't be enrolled. */
   suppressed: number;
+  /** false = this org has no ZeroBounce key saved (Settings) — every
+   *  contact here that would otherwise have been "valid" is unverified
+   *  and held instead. */
+  zeroBounceConfigured: boolean;
 }
 
 export interface GrowImportCommitResponse extends GrowImportSummary {

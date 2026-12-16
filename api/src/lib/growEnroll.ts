@@ -56,6 +56,17 @@ interface Candidate {
   contact_rank: number;
   entity_external_id: string | null;
   email: string;
+  email_verify_verdict: 'valid' | 'risky' | 'unknown' | null;
+}
+
+// A contact that was never confidently verified ('valid' is the only
+// confident outcome) starts held, not active — "unverified contacts stay
+// paused unless the owner explicitly chooses to send" (release-held,
+// routes/grow.ts). This is independent of entity gating above: a contact
+// can be both gated AND held; either one alone keeps it out of
+// growScheduler.ts's dueEnrollments(), which only selects state = 'active'.
+function initialState(verdict: Candidate['email_verify_verdict']): 'active' | 'held' {
+  return verdict === 'valid' ? 'active' : 'held';
 }
 
 export async function enrollContacts(
@@ -100,7 +111,7 @@ export async function enrollContacts(
   );
 
   const candidates = await q.rows<Candidate>(
-    `SELECT c.id, c.contact_rank, c.entity_external_id, c.email
+    `SELECT c.id, c.contact_rank, c.entity_external_id, c.email, c.email_verify_verdict
        FROM grow_contacts c
       WHERE ($2::uuid[] IS NULL OR c.id = ANY($2))
         AND NOT EXISTS (
@@ -134,10 +145,10 @@ export async function enrollContacts(
     const gatedOn = root && c.contact_rank > root.contact_rank ? root.id : null;
 
     await q.exec(
-      `INSERT INTO grow_enrollments (org_id, campaign_id, contact_id, gated_on_contact_id, priority, import_batch)
-       VALUES (app.current_org(), $1, $2, $3, $4, $5)
+      `INSERT INTO grow_enrollments (org_id, campaign_id, contact_id, gated_on_contact_id, priority, import_batch, state)
+       VALUES (app.current_org(), $1, $2, $3, $4, $5, $6)
        ON CONFLICT (campaign_id, contact_id) DO NOTHING`,
-      [campaignId, c.id, gatedOn, c.contact_rank, importBatch],
+      [campaignId, c.id, gatedOn, c.contact_rank, importBatch, initialState(c.email_verify_verdict)],
     );
     enrolled += 1;
   }

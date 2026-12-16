@@ -222,22 +222,15 @@ async function getWhyPausedOrSlow(
   const breakerHalt = await circuitBreaker(q, campaign);
   if (breakerHalt) reasons.push(`Circuit breaker tripped: ${breakerHalt}`);
 
-  // contacts.unverified counts every enrollment ever made, including ones
-  // that finished (or bounced/unsubscribed) long before verification was a
-  // thing — those aren't "waiting" on anything. Only active/held contacts
-  // still have a sequence ahead of them, so only those can actually be
-  // blocked on verification right now.
-  const activeUnverified = await q.one<{ n: string }>(
-    `SELECT count(*) AS n FROM grow_enrollments e JOIN grow_contacts gc ON gc.id = e.contact_id
-      WHERE e.campaign_id = $1 AND e.state = 'active' AND gc.email_verify_verdict IS NULL`,
-    [campaignId],
-  );
-  const activeUnverifiedCount = Number(activeUnverified!.n);
-  if (activeUnverifiedCount > 0) {
-    reasons.push(`${activeUnverifiedCount.toLocaleString()} contact(s) are waiting on email verification before they're safe to send to.`);
-  }
+  // growEnroll.ts starts an enrollment 'held' rather than 'active' unless
+  // its contact's email_verify_verdict is a confident 'valid' — no
+  // ZeroBounce key configured, a transient provider failure, or a genuine
+  // risky/unknown verdict all land here, indistinguishable from this
+  // count alone (held-info, routes/grow.ts, breaks it down by reason for
+  // the release-held confirm dialog).
   if (contacts.held > 0) {
-    reasons.push(`${contacts.held.toLocaleString()} contact(s) came back risky/unknown from verification and are held, not sending.`);
+    reasons.push(`${contacts.held.toLocaleString()} contact(s) are held, not sending — unverified or flagged risky/unknown by ` +
+      `email verification. Release them from the campaign page once you've reviewed why.`);
   }
   if (sending.remaining > 0 && campaign.daily_target < sending.remaining) {
     reasons.push(`Sending is capped at ${campaign.daily_target}/day — below the ${sending.remaining.toLocaleString()} contacts still remaining, so this will take a while.`);

@@ -6,13 +6,13 @@ import { useRouter } from 'next/navigation';
 import { mutate } from 'swr';
 import {
   CaretLeft, Play, Pause, Plus, Trash, ClipboardText, Sparkle,
-  WarningCircle,
+  WarningCircle, LockOpen,
 } from '@phosphor-icons/react';
 import { useApi, useRole, atLeast } from '@/lib/useApi';
 import { apiFetch, ApiError } from '@/lib/api';
 import type {
   GrowCampaign, GrowSequenceStep, GrowSequenceGenerateResponse, GrowSenderProfile, GrowSendingReadiness,
-  OrgProfile, GrowResumeInfo,
+  OrgProfile, GrowResumeInfo, GrowHeldInfo,
 } from '@/lib/types';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -56,8 +56,102 @@ interface ActiveAssist {
 const CAMPAIGNS_KEY = '/grow/campaigns';
 const stepsKey = (id: string) => `/grow/campaigns/${id}/steps`;
 const resumeInfoKey = (id: string) => `/grow/campaigns/${id}/resume-info`;
+const heldInfoKey = (id: string) => `/grow/campaigns/${id}/held-info`;
 
 const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
+
+function ReleaseHeldDialog({
+  campaignId, open, onClose, onReleased,
+}: {
+  campaignId: string;
+  open: boolean;
+  onClose: () => void;
+  onReleased: () => void;
+}) {
+  const { data: info, isLoading } = useApi<GrowHeldInfo>(open ? heldInfoKey(campaignId) : null);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setReason('');
+      setError(null);
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  async function onConfirm() {
+    if (!reason.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch(`/grow/campaigns/${campaignId}/release-held`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      onReleased();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not release these contacts.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-foreground/40" onClick={onClose} />
+      <div className="relative w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl">
+        <p className="font-display text-lg font-bold">Release held contacts?</p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          These were never confirmed as valid mailboxes — no ZeroBounce key configured when they were
+          imported, or a risky/unknown/failed verification. Releasing moves them to active, eligible to
+          send on this campaign&rsquo;s normal schedule.
+        </p>
+
+        {isLoading || !info ? (
+          <div className="mt-4 flex flex-col gap-2">
+            <Skeleton className="h-4 w-full rounded bg-muted" />
+            <Skeleton className="h-4 w-2/3 rounded bg-muted" />
+          </div>
+        ) : info.held === 0 ? (
+          <p className="mt-3 text-sm text-muted-foreground">No held contacts on this campaign right now.</p>
+        ) : (
+          <div className="mt-3 rounded-lg border border-border p-3 text-sm">
+            <p className="font-medium">{info.held} contact{info.held === 1 ? '' : 's'} held</p>
+            <ul className="mt-1 space-y-0.5">
+              {info.byReason.map((r) => (
+                <li key={r.reason} className="text-xs text-muted-foreground">
+                  {r.reason.replace(/_/g, ' ')}: {r.count}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <label className="mt-4 flex flex-col gap-1 text-xs text-muted-foreground">
+          Reason for releasing
+          <textarea
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            rows={3}
+            placeholder="e.g. Added a ZeroBounce key and reviewed the list by hand."
+            className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+          />
+        </label>
+
+        {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button onClick={onConfirm} disabled={busy || !reason.trim() || isLoading || info?.held === 0}>
+            {busy ? 'Releasing…' : 'Release'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function ResumeCampaignDialog({
   campaignId, open, onClose, onResumed,
@@ -192,6 +286,7 @@ export default function GrowCampaignPage({ params }: { params: Promise<{ id: str
   const canEdit = atLeast(role, 'staff');
   const canDelete = atLeast(role, 'manager');
   const canResume = atLeast(role, 'manager');
+  const canReleaseHeld = atLeast(role, 'manager');
 
   const { data: campaigns, isLoading: campaignLoading, error: campaignError } =
     useApi<GrowCampaign[]>(CAMPAIGNS_KEY);
@@ -217,6 +312,7 @@ export default function GrowCampaignPage({ params }: { params: Promise<{ id: str
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [activeAssist, setActiveAssist] = useState<ActiveAssist | null>(null);
   const [resumeDialogOpen, setResumeDialogOpen] = useState(false);
+  const [releaseHeldDialogOpen, setReleaseHeldDialogOpen] = useState(false);
 
   useEffect(() => {
     if (steps) {
@@ -417,6 +513,12 @@ export default function GrowCampaignPage({ params }: { params: Promise<{ id: str
                 </Button>
               ) : null}
             </>
+          )}
+          {canReleaseHeld && campaign.status !== 'archived' && (
+            <Button variant="ghost" onClick={() => setReleaseHeldDialogOpen(true)}>
+              <LockOpen size={14} weight="bold" className="mr-1.5 inline" />
+              Release held
+            </Button>
           )}
           {canDelete && campaign.status !== 'archived' && (
             <Button variant="ghost" onClick={onDelete} disabled={deleting}>
@@ -638,6 +740,12 @@ export default function GrowCampaignPage({ params }: { params: Promise<{ id: str
         open={resumeDialogOpen}
         onClose={() => setResumeDialogOpen(false)}
         onResumed={() => { setResumeDialogOpen(false); mutate(CAMPAIGNS_KEY); }}
+      />
+      <ReleaseHeldDialog
+        campaignId={id}
+        open={releaseHeldDialogOpen}
+        onClose={() => setReleaseHeldDialogOpen(false)}
+        onReleased={() => { setReleaseHeldDialogOpen(false); mutate(CAMPAIGNS_KEY); }}
       />
     </div>
   );

@@ -9,12 +9,13 @@
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { audit, encryptSecret } from '../lib/auth.js';
+import { audit, encryptSecret, decryptSecret } from '../lib/auth.js';
 import { estimateCost, KNOWN_MODELS } from '../lib/ai.js';
 import { HttpError } from '../plugins/context.js';
 import { moduleGate } from '../lib/moduleAccess.js';
 import { hashIntakeKey } from './operateIntake.js';
 import { DEFAULT_AUTO_REPLY_TEMPLATE } from '../lib/leadAutoReply.js';
+import { testZeroBounceKey } from '../lib/emailVerifyProviderKey.js';
 
 const businessProfileInput = z.object({
   name: z.string().trim().min(1).max(200),
@@ -341,6 +342,102 @@ export default async function settingsRoutes(app: FastifyInstance) {
       if (!deleted) throw new HttpError(404, 'No key connected for this provider', 'not_found');
       await audit(q, {
         orgId: req.ctx.orgId, actorUser: sess.user_id, action: `settings.ai_key.${provider}.remove`, ip: req.ip,
+      });
+      return { ok: true };
+    });
+  });
+
+  // ---- Bring-your-own ZeroBounce key (email verification) ------------------
+  // Shared by Grow (verify-on-import) and LeadSource (enrichment) — one
+  // credential, one card, since both features hit the same ZeroBounce
+  // account either way. Owner-only, same reasoning as the Brave Search key
+  // (leadsource.ts): this is a billing-relevant external credential, not a
+  // day-to-day operational setting. Never returns the plaintext key.
+  app.get('/settings/email-verify/provider-key', async (req) => {
+    req.requireRole('owner');
+    return req.db((q) =>
+      q.one(
+        `SELECT key_last4, status, last_credits, last_tested_at, last_error, created_at
+           FROM email_verify_provider_keys
+          WHERE org_id = app.current_org() AND provider = 'zerobounce' AND revoked_at IS NULL`,
+      ),
+    );
+  });
+
+  // apiKey is optional — an omitted/blank value is a no-op (same as the
+  // admin SMTP card's "leave blank to keep current password"), not a wipe.
+  // There's no other field on this form, so a blank submit only ever
+  // happens when the owner clicks Save without typing a new key; silently
+  // doing nothing is correct there, not an error.
+  app.put('/settings/email-verify/provider-key', async (req) => {
+    req.requireRole('owner');
+    const sess = req.requireAuth();
+    const { apiKey } = z.object({ apiKey: z.string().trim().min(20).max(300).optional() }).parse(req.body);
+    if (!apiKey) return { ok: true };
+
+    const { enc, iv, tag } = encryptSecret(apiKey);
+    const last4 = apiKey.slice(-4);
+
+    return req.db(async (q) => {
+      await q.exec(
+        `INSERT INTO email_verify_provider_keys (org_id, provider, key_enc, key_iv, key_tag, key_last4, created_by)
+         VALUES (app.current_org(), 'zerobounce', $1, $2, $3, $4, $5)
+         ON CONFLICT (org_id, provider) WHERE revoked_at IS NULL DO UPDATE SET
+           key_enc = $1, key_iv = $2, key_tag = $3, key_last4 = $4,
+           status = 'untested', last_credits = NULL, last_tested_at = NULL, last_error = NULL,
+           created_by = $5, created_at = now()`,
+        [enc, iv, tag, last4, sess.user_id],
+      );
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.email_verify_key.save', ip: req.ip,
+        diff: { key_last4: last4 },
+      });
+      return { ok: true };
+    });
+  });
+
+  app.post('/settings/email-verify/provider-key/test', async (req) => {
+    req.requireRole('owner');
+    const sess = req.requireAuth();
+
+    const row = await req.db((q) =>
+      q.one<{ key_enc: Buffer; key_iv: Buffer; key_tag: Buffer }>(
+        `SELECT key_enc, key_iv, key_tag FROM email_verify_provider_keys
+          WHERE org_id = app.current_org() AND provider = 'zerobounce' AND revoked_at IS NULL`,
+      ),
+    );
+    if (!row) throw new HttpError(404, 'No ZeroBounce key saved yet', 'not_found');
+
+    const plain = decryptSecret(row.key_enc, row.key_iv, row.key_tag);
+    const { result, detail, credits } = await testZeroBounceKey(plain);
+
+    return req.db(async (q) => {
+      await q.exec(
+        `UPDATE email_verify_provider_keys SET status = $1, last_credits = $2, last_tested_at = now(), last_error = $3
+          WHERE org_id = app.current_org() AND provider = 'zerobounce' AND revoked_at IS NULL`,
+        [result, credits, detail],
+      );
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.email_verify_key.test', ip: req.ip,
+        diff: { result },
+      });
+      return { result, detail, credits };
+    });
+  });
+
+  app.delete('/settings/email-verify/provider-key', async (req) => {
+    req.requireRole('owner');
+    const sess = req.requireAuth();
+
+    return req.db(async (q) => {
+      const row = await q.one<{ id: string }>(
+        `UPDATE email_verify_provider_keys SET revoked_at = now()
+          WHERE org_id = app.current_org() AND provider = 'zerobounce' AND revoked_at IS NULL
+        RETURNING id`,
+      );
+      if (!row) throw new HttpError(404, 'No ZeroBounce key saved yet', 'not_found');
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.email_verify_key.remove', ip: req.ip,
       });
       return { ok: true };
     });

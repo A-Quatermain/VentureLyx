@@ -106,6 +106,14 @@ enter your Brave Search API key, set a monthly search cap, and click **Test
 key** to confirm it works before relying on it. You can remove the key at
 any time.
 
+### Verify a found email before trusting it
+
+Once LeadSource finds an email on a business's own confirmed website, it
+can optionally run that address through ZeroBounce before marking the lead
+"enriched" — see [Verify emails with ZeroBounce](/help/modules/verify-emails-zerobounce)
+for how to set that up (it's the same key Grow uses, one setup for both).
+Without a key, a found email is still shown, just marked unverified.
+
 ## Common problems
 
 **No results for my area.** Your county/zip filters may be too narrow, or

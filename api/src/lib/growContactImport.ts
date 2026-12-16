@@ -342,11 +342,14 @@ export interface ImportSummary {
    *  list" button on the import screen builds a CSV from. */
   rejections: Rejection[];
   /** Breakdown of acceptedCount by verify-on-import verdict
-   *  (growEmailVerify.ts) — all zero for the CLI path, which never runs
-   *  verification, so acceptedCount there just isn't explained by these. */
+   *  (growEmailVerify.ts) — the CLI path never runs verification, so its
+   *  whole acceptedCount lands in unverifiedCount below, not these three. */
   validCount: number;
   riskyCount: number;
   unknownCount: number;
+  /** verdict null but not excluded — no ZeroBounce key configured, or a
+   *  transient provider failure. Enrolled held, same as risky/unknown. */
+  unverifiedCount: number;
   roleAddressCount: number;
 }
 
@@ -366,6 +369,7 @@ export function summarize({
   let validCount = 0;
   let riskyCount = 0;
   let unknownCount = 0;
+  let unverifiedCount = 0;
   let roleAddressCount = 0;
   for (const c of accepted) {
     const tier = c.tier ?? '(none)';
@@ -374,6 +378,7 @@ export function summarize({
     if (c.email_verify_verdict === 'valid') validCount += 1;
     else if (c.email_verify_verdict === 'risky') riskyCount += 1;
     else if (c.email_verify_verdict === 'unknown') unknownCount += 1;
+    else unverifiedCount += 1;
     if (c.is_role_address) roleAddressCount += 1;
   }
 
@@ -400,6 +405,7 @@ export function summarize({
     validCount,
     riskyCount,
     unknownCount,
+    unverifiedCount,
     roleAddressCount,
   };
 }

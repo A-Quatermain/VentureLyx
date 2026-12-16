@@ -69,12 +69,11 @@ services:
       # Passed through anyway so routes/adminBilling.ts's status panel can
       # read and mask it, rather than always reporting it "missing".
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
-      # lib/growEmailVerify.ts — verify-on-import. Unset means that layer is
-      # skipped entirely (syntax + MX + disposable checks still run) — never
-      # a boot-time failure, since this can go in long after the rest of
-      # Grow is already live.
-      GROW_EMAIL_VERIFY_PROVIDER: ${GROW_EMAIL_VERIFY_PROVIDER:-}
-      GROW_EMAIL_VERIFY_API_KEY: ${GROW_EMAIL_VERIFY_API_KEY:-}
+      # lib/growEmailVerify.ts — verify-on-import's ZeroBounce check is
+      # bring-your-own-key, per org (email_verify_provider_keys,
+      # 056_email_verify_provider_key.sql), not a platform-level env var.
+      # No key saved -> that layer is skipped (syntax + MX + disposable
+      # checks still run; the contact lands held, not rejected).
       # lib/email.ts — transactional account/billing mail, deliberately a
       # separate mailbox/domain from Grow's campaign sending (that file's
       # own header explains why). Unset is handled gracefully (every send

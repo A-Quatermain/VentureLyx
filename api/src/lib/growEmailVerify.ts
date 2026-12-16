@@ -11,26 +11,30 @@
  *   2. Domain is a known disposable/junk provider (the disposable-email-
  *      domains package — a maintained list of ~120k domains, not something
  *      worth hand-curating here).
- *   3. If GROW_EMAIL_VERIFY_PROVIDER + GROW_EMAIL_VERIFY_API_KEY are both
- *      set, a real per-mailbox verdict from that provider — the only layer
- *      that can see a dead/disabled mailbox on an otherwise-healthy domain
- *      (an MX/disposable check alone can't). No key configured -> this
- *      layer is skipped entirely and the import proceeds on 1+2 alone;
- *      never fails an import just because verification isn't configured.
- *
- * Only ZeroBounce is actually wired up today. NeverBounce and Bouncer are
- * named in GROW_EMAIL_VERIFY_PROVIDER's type for forward-compatibility but
- * have no implementation yet — selecting either falls back to the same
- * "no provider" path (1+2 only) with a one-time warning log, rather than
- * silently pretending to call something that isn't there.
+ *   3. If the org has saved its own ZeroBounce key (Settings > Integrations,
+ *      email_verify_provider_keys — 056_email_verify_provider_key.sql), a
+ *      real per-mailbox verdict from ZeroBounce — the only layer that can
+ *      see a dead/disabled mailbox on an otherwise-healthy domain (an
+ *      MX/disposable check alone can't). No key configured -> this layer is
+ *      skipped and the contact is persisted as *unverified* (verdict null,
+ *      reason 'no_provider_key') rather than defaulting to "valid" from the
+ *      MX pass alone — growEnroll.ts holds an unverified contact's
+ *      enrollment rather than letting it send. Never fails an import just
+ *      because verification isn't configured.
  *
  * verdict meanings (outcome routing lives in routes/grow.ts):
- *   invalid  — don't enroll; caller moves the row into its rejections list.
- *   risky    — enroll, but flagged (email_verify_verdict persisted).
- *   unknown  — enroll, flagged, same as risky — we just couldn't get a
+ *   excluded — don't enroll; caller moves the row into its rejections list
+ *              (verdict itself is irrelevant once excluded is true).
+ *   risky    — enroll, held until verification's own gate clears
+ *              (growEnroll.ts) — flagged (email_verify_verdict persisted).
+ *   unknown  — enroll, held, same as risky — we just couldn't get a
  *              confident answer (DNS hiccup, provider timeout, provider
  *              genuinely unsure).
- *   valid    — enroll normally.
+ *   null (not excluded) — unverified: no provider key configured, or the
+ *              provider call itself failed transiently. Enrolled, held,
+ *              same as risky/unknown — this is NOT a confident "valid",
+ *              just an absence of a check.
+ *   valid    — enroll normally, active immediately.
  *
  * A role address (admin@, office@, info@, ...) is a SEPARATE flag, not a
  * verdict — never excludes on its own (many school contacts are role
@@ -47,7 +51,11 @@ const DISPOSABLE_SET = new Set(DISPOSABLE_DOMAINS.map((d) => d.toLowerCase()));
 export type VerifyVerdict = 'valid' | 'risky' | 'unknown';
 
 export interface VerifyOutcome {
-  /** null means "excluded" — caller routes this to rejections, never inserts the row. */
+  /** excluded=true means "don't enroll" — caller routes this to
+   *  rejections, never inserts the row, and verdict is meaningless.
+   *  excluded=false + verdict=null means "unverified" (no key, or a
+   *  transient provider failure) — still enrolled, just held. */
+  excluded: boolean;
   verdict: VerifyVerdict | null;
   reason: string | null;
   isRoleAddress: boolean;
@@ -104,8 +112,6 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-export type EmailVerifyProvider = 'zerobounce' | 'neverbounce' | 'bouncer';
-
 interface ProviderVerdict {
   verdict: VerifyVerdict | null;
   reason: string;
@@ -151,32 +157,18 @@ async function verifyWithZeroBounce(email: string, apiKey: string): Promise<Prov
   }
 }
 
-let warnedUnimplementedProvider = false;
-
-async function verifyWithProvider(email: string): Promise<ProviderVerdict | null> {
-  const provider = process.env.GROW_EMAIL_VERIFY_PROVIDER as EmailVerifyProvider | undefined;
-  const apiKey = process.env.GROW_EMAIL_VERIFY_API_KEY;
-  if (!provider || !apiKey) return null;
-
-  if (provider === 'zerobounce') return verifyWithZeroBounce(email, apiKey);
-
-  if (!warnedUnimplementedProvider) {
-    warnedUnimplementedProvider = true;
-    console.warn('GROW_EMAIL_VERIFY_PROVIDER names a provider with no implementation yet — ' +
-      'falling back to syntax + MX + disposable only for this import (same as no key configured)', { provider });
-  }
-  return null;
-}
-
 export interface VerifyBatchRow {
   email: string;
   recipient_domain: string;
 }
 
 /** One pass over a whole import batch: MX lookups deduped per unique
- *  domain, provider calls (if configured) bounded to a modest concurrency
- *  so a multi-thousand-row file doesn't fire that many requests at once. */
-export async function verifyBatch(rows: VerifyBatchRow[]): Promise<Map<string, VerifyOutcome>> {
+ *  domain, ZeroBounce calls (only if the org has its own key — null means
+ *  skip, not "use a shared fallback") bounded to a modest concurrency so a
+ *  multi-thousand-row file doesn't fire that many requests at once. */
+export async function verifyBatch(
+  rows: VerifyBatchRow[], zeroBounceApiKey: string | null,
+): Promise<Map<string, VerifyOutcome>> {
   const uniqueDomains = [...new Set(rows.map((r) => r.recipient_domain.toLowerCase()))];
   const mxByDomain = new Map<string, boolean | null>();
   await mapWithConcurrency(uniqueDomains, 10, async (domain) => {
@@ -190,29 +182,33 @@ export async function verifyBatch(rows: VerifyBatchRow[]): Promise<Map<string, V
     const roleAddress = isRoleAddress(row.email);
 
     if (isDisposableDomain(domain)) {
-      outcomes.set(email, { verdict: null, reason: 'disposable_domain', isRoleAddress: roleAddress });
+      outcomes.set(email, { excluded: true, verdict: null, reason: 'disposable_domain', isRoleAddress: roleAddress });
       return;
     }
     const hasMx = mxByDomain.get(domain);
     if (hasMx === false) {
-      outcomes.set(email, { verdict: null, reason: 'no_mx_record', isRoleAddress: roleAddress });
+      outcomes.set(email, { excluded: true, verdict: null, reason: 'no_mx_record', isRoleAddress: roleAddress });
+      return;
+    }
+    if (hasMx === null) {
+      outcomes.set(email, { excluded: false, verdict: 'unknown', reason: 'mx_lookup_failed', isRoleAddress: roleAddress });
       return;
     }
 
-    const base: VerifyOutcome = hasMx === null
-      ? { verdict: 'unknown', reason: 'mx_lookup_failed', isRoleAddress: roleAddress }
-      : { verdict: 'valid', reason: null, isRoleAddress: roleAddress };
-
-    // No point spending a provider credit on a domain we already can't
-    // place any confidence in — only call out when MX genuinely resolved.
-    if (hasMx === true) {
-      const provider = await verifyWithProvider(row.email);
-      if (provider) {
-        outcomes.set(email, { verdict: provider.verdict, reason: provider.reason, isRoleAddress: roleAddress });
-        return;
-      }
+    // hasMx === true from here on. No key configured -> unverified, held
+    // (growEnroll.ts), not defaulted to "valid" just because the domain
+    // itself resolves — a resolving domain says nothing about this one
+    // mailbox. A key failing to be usable is the same "don't know" outcome.
+    if (!zeroBounceApiKey) {
+      outcomes.set(email, { excluded: false, verdict: null, reason: 'no_provider_key', isRoleAddress: roleAddress });
+      return;
     }
-    outcomes.set(email, base);
+    const provider = await verifyWithZeroBounce(row.email, zeroBounceApiKey);
+    if (!provider) {
+      outcomes.set(email, { excluded: false, verdict: null, reason: 'provider_call_failed', isRoleAddress: roleAddress });
+      return;
+    }
+    outcomes.set(email, { excluded: provider.verdict === null, verdict: provider.verdict, reason: provider.reason, isRoleAddress: roleAddress });
   });
 
   return outcomes;
@@ -220,11 +216,13 @@ export async function verifyBatch(rows: VerifyBatchRow[]): Promise<Map<string, V
 
 /** Applies verifyBatch() to an already-structurally-valid accepted list
  *  (growContactImport.ts's processRecords() output) and routes each row by
- *  its verdict: 'invalid' rows move into rejections (same Rejection shape
+ *  its outcome: excluded rows move into rejections (same Rejection shape
  *  every other rejection reason already uses, so the existing
  *  rejectionsByCode/download-the-list UI picks them up with no extra
  *  plumbing); everything else survives into the returned accepted list
- *  with its verdict/reason/role flag filled in, ready to insert.
+ *  with its verdict/reason/role flag filled in, ready to insert — verdict
+ *  null here means "unverified," persisted as email_verify_verdict = NULL,
+ *  same column value growEnroll.ts checks to hold the enrollment.
  *
  *  acceptedLines is processRecords()'s own email->line map — needed here
  *  because a row moving from accepted into rejections this late no longer
@@ -233,17 +231,20 @@ export async function applyEmailVerification(
   accepted: GrowContactRow[],
   rejections: Rejection[],
   acceptedLines: Map<string, number>,
+  zeroBounceApiKey: string | null,
 ): Promise<{ accepted: GrowContactRow[]; rejections: Rejection[] }> {
   if (accepted.length === 0) return { accepted, rejections };
 
-  const outcomes = await verifyBatch(accepted.map((c) => ({ email: c.email, recipient_domain: c.recipient_domain })));
+  const outcomes = await verifyBatch(
+    accepted.map((c) => ({ email: c.email, recipient_domain: c.recipient_domain })), zeroBounceApiKey,
+  );
 
   const survivors: GrowContactRow[] = [];
   const allRejections = rejections.slice();
 
   for (const contact of accepted) {
     const outcome = outcomes.get(contact.email.toLowerCase());
-    if (!outcome || outcome.verdict === null) {
+    if (!outcome || outcome.excluded) {
       const reason = outcome?.reason ?? 'verification_failed';
       allRejections.push({
         line: acceptedLines.get(contact.email) ?? 0,

@@ -11,6 +11,7 @@ import type {
   OrgProfile, AISettingsResponse, AIProviderPreference, AIFeature, AIModelOverride, AIProvider,
   ServiceArea, GscStatus, GrowSenderProfile, BillingStatus, GrowAlternateChannelSettings, GrowMailbox,
   OperateIntakeKey, OperateIntakeKeyCreated, LeadSourceSettings, LeadSourceProviderKey, LeadResponseSettings,
+  EmailVerifyProviderKey,
 } from '@/lib/types';
 import type { MeResponse } from '@/lib/types';
 import { PageHeader } from '@/components/Primitives';
@@ -66,6 +67,7 @@ export default function SettingsPage() {
         <AlternateChannelSettingsCard canEdit={canEdit} />
         <LeadSourceSettingsCard canEdit={canEdit} />
         <LeadSourceProviderKeyCard />
+        <ZeroBounceProviderKeyCard />
         <OperateIntakeKeysCard canEdit={canEdit} />
         <LeadResponseSettingsCard canEdit={canEdit} orgName={org?.name ?? 'your business'} />
         <GscCard canEdit={canEdit} />
@@ -964,6 +966,140 @@ function LeadSourceProviderKeyCard() {
                 type="number" min={1} max={100000} value={capDraft}
                 onChange={(e) => setCapDraft(e.target.value)}
                 className="w-28 rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+              />
+            </div>
+            <Button onClick={onSave} disabled={saving || !keyDraft.trim()}>{saving ? 'Saving…' : 'Save'}</Button>
+          </div>
+          {actionError && <p className="mt-2 text-sm text-destructive">{actionError}</p>}
+        </>
+      )}
+    </Card>
+  );
+}
+
+const EMAIL_VERIFY_KEY_KEY = '/settings/email-verify/provider-key';
+
+function ZeroBounceProviderKeyCard() {
+  const role = useRole();
+  const canEdit = atLeast(role, 'owner');
+  const { data, isLoading } = useApi<EmailVerifyProviderKey | null>(EMAIL_VERIFY_KEY_KEY);
+  const [keyDraft, setKeyDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [testResult, setTestResult] = useState<{ result: string; credits: number | null } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  if (!canEdit) return null; // owner-only, not shown to other roles at all
+
+  async function onSave() {
+    if (!keyDraft.trim()) return;
+    setSaving(true);
+    setActionError(null);
+    try {
+      await apiFetch(EMAIL_VERIFY_KEY_KEY, { method: 'PUT', body: JSON.stringify({ apiKey: keyDraft.trim() }) });
+      setKeyDraft('');
+      setTestResult(null);
+      await mutate(EMAIL_VERIFY_KEY_KEY);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Could not save this key.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function onTest() {
+    setTesting(true);
+    setActionError(null);
+    try {
+      const res = await apiFetch<{ result: string; detail: string | null; credits: number | null }>(
+        `${EMAIL_VERIFY_KEY_KEY}/test`, { method: 'POST' },
+      );
+      setTestResult({ result: res.result, credits: res.credits });
+      await mutate(EMAIL_VERIFY_KEY_KEY);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Could not test this key.');
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function onRemove() {
+    setRemoving(true);
+    setActionError(null);
+    try {
+      await apiFetch(EMAIL_VERIFY_KEY_KEY, { method: 'DELETE' });
+      setTestResult(null);
+      await mutate(EMAIL_VERIFY_KEY_KEY);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Could not remove this key.');
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center gap-2">
+        <ShieldCheck size={18} className="text-primary" />
+        <p className="font-display text-lg font-bold tracking-tight">ZeroBounce (email verification)</p>
+      </div>
+      <p className="mb-4 text-xs text-muted-foreground">
+        Grow (before enrolling an imported contact) and LeadSource (before marking a found email
+        &quot;enriched&quot;) both check each address against{' '}
+        <a href="https://www.zerobounce.net" target="_blank" rel="noreferrer" className="text-primary underline">
+          ZeroBounce
+        </a>{' '}
+        to catch dead or risky mailboxes before you send. This is optional and bills you directly —
+        Venturelyx doesn&apos;t add a fee. Without a key, verification is skipped and affected contacts
+        are held, not sent to, until you add a key or release them yourself.
+      </p>
+
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          {data && (
+            <div className="mb-4 rounded-lg border border-border p-3 text-sm">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">Key ending •••{data.key_last4}</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                  data.status === 'ok' ? 'bg-success/10 text-success'
+                  : data.status === 'untested' ? 'bg-muted text-muted-foreground'
+                  : 'bg-destructive/10 text-destructive'
+                }`}>
+                  {data.status === 'ok' ? 'Working' : data.status === 'untested' ? 'Not tested yet' : data.status === 'invalid' ? 'Invalid key' : 'Could not test'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {data.status === 'ok' && data.last_credits !== null && `${data.last_credits.toLocaleString()} credits remaining`}
+                {data.last_tested_at && ` · last tested ${new Date(data.last_tested_at).toLocaleDateString()}`}
+              </p>
+              {data.last_error && <p className="mt-1 text-xs text-destructive">{data.last_error}</p>}
+              <div className="mt-3 flex items-center gap-2">
+                <Button variant="ghost" onClick={onTest} disabled={testing}>{testing ? 'Testing…' : 'Test key'}</Button>
+                <Button variant="ghost" onClick={onRemove} disabled={removing}>{removing ? 'Removing…' : 'Remove'}</Button>
+                {testResult && (
+                  <span className="text-xs text-muted-foreground">
+                    Result: {testResult.result}{testResult.credits !== null && ` (${testResult.credits.toLocaleString()} credits)`}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex-1">
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                {data ? 'Replace key' : 'ZeroBounce API key'}
+              </label>
+              <input
+                type="password"
+                value={keyDraft}
+                onChange={(e) => setKeyDraft(e.target.value)}
+                placeholder={data ? 'Leave blank to keep current key' : ''}
+                autoComplete="new-password"
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
               />
             </div>
             <Button onClick={onSave} disabled={saving || !keyDraft.trim()}>{saving ? 'Saving…' : 'Save'}</Button>
