@@ -2,9 +2,18 @@
 # =============================================================================
 # Venturelyx :: migration runner
 #
-#   ./scripts/migrate.sh            apply all pending migrations
-#   ./scripts/migrate.sh --status   show what is applied / pending
-#   ./scripts/migrate.sh --verify   run the tenant isolation assertions
+#   ./scripts/migrate.sh --target staging             apply all pending migrations
+#   ./scripts/migrate.sh --target prod                 apply all pending migrations
+#   ./scripts/migrate.sh --target staging --status     show what is applied / pending
+#   ./scripts/migrate.sh --target prod --verify        run the tenant isolation assertions
+#
+# --target is required and has no default, on purpose: this used to read an
+# overridable ENVFILE/CONTAINER pair from the environment, which meant a
+# typo'd flag (e.g. --env staging, not a flag this script ever recognized)
+# silently fell through to the production defaults instead of erroring —
+# applying a migration to prod when staging was intended. Explicit
+# --target staging|prod, with any unrecognized flag a hard error, closes
+# that hole; there is no environment-variable escape hatch anymore.
 #
 # Migrations are applied in filename order, once, inside a transaction, and
 # recorded with a checksum. A previously-applied file whose contents changed
@@ -13,13 +22,61 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-COMPOSE="$ROOT/infra/docker-compose.data.yml"
 MIGDIR="$ROOT/db/migrations"
-# Overridable so the same schema can be applied to the staging stack
-# (infra/staging/) without a second copy of this script — e.g.
-#   ENVFILE=infra/staging/.env CONTAINER=vx-staging-postgres ./scripts/migrate.sh
-: "${ENVFILE:=$ROOT/infra/.env}"
-: "${CONTAINER:=vx-postgres}"
+
+usage() {
+  cat <<'USAGE'
+Usage: ./scripts/migrate.sh --target <staging|prod> [--status|--verify]
+
+  --target staging|prod   required, no default — which stack to run against
+  --status                show applied / pending migrations, don't apply
+  --verify                run the tenant isolation assertions, don't apply
+  (no mode flag)           apply all pending migrations
+USAGE
+}
+
+TARGET=""
+MODE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --target)
+      shift
+      TARGET="${1:-}"
+      [ -n "$TARGET" ] || { echo "FATAL: --target requires a value (staging or prod)."; usage; exit 1; }
+      shift
+      ;;
+    --status|--verify)
+      [ -z "$MODE" ] || { echo "FATAL: --status and --verify are mutually exclusive."; exit 1; }
+      MODE="$1"
+      shift
+      ;;
+    *)
+      echo "FATAL: unknown flag '$1'."
+      usage
+      exit 1
+      ;;
+  esac
+done
+
+case "$TARGET" in
+  staging)
+    ENVFILE="$ROOT/infra/staging/.env"
+    CONTAINER="vx-staging-postgres"
+    ;;
+  prod)
+    ENVFILE="$ROOT/infra/.env"
+    CONTAINER="vx-postgres"
+    ;;
+  "")
+    echo "FATAL: --target is required (staging or prod). No default — this is deliberate."
+    usage
+    exit 1
+    ;;
+  *)
+    echo "FATAL: unknown --target '$TARGET' (expected staging or prod)."
+    exit 1
+    ;;
+esac
 
 [ -f "$ENVFILE" ] || { echo "FATAL: $ENVFILE not found. Copy .env.example first."; exit 1; }
 set -a; . "$ENVFILE"; set +a
@@ -29,13 +86,16 @@ if [ "$(hostname)" != "acxnet07" ]; then
   exit 1
 fi
 
+docker inspect "$CONTAINER" >/dev/null 2>&1 || {
+  echo "FATAL: $CONTAINER is not running. Start it with ./scripts/deploy.sh"; exit 1; }
+
+echo "Target: $TARGET  (container=$CONTAINER, db=$POSTGRES_DB)"
+echo
+
 psql_run() {
   docker exec -i -e PGPASSWORD="$POSTGRES_PASSWORD" "$CONTAINER" \
     psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"
 }
-
-docker inspect "$CONTAINER" >/dev/null 2>&1 || {
-  echo "FATAL: $CONTAINER is not running. Start it with ./scripts/deploy.sh"; exit 1; }
 
 # --- tracking table -----------------------------------------------------------
 psql_run -q <<'SQL'
@@ -47,16 +107,20 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 SQL
 
-case "${1:-}" in
+pending_migrations() {
+  for f in "$MIGDIR"/*.sql; do
+    b="$(basename "$f")"
+    n=$(psql_run -tA -c "SELECT count(*) FROM schema_migrations WHERE filename='$b';")
+    if [ "$n" = "0" ]; then echo "$b"; fi
+  done
+}
+
+case "$MODE" in
   --status)
     echo "=== applied ==="
     psql_run -tA -c "SELECT filename||'  '||applied_at FROM schema_migrations ORDER BY filename;"
     echo "=== pending ==="
-    for f in "$MIGDIR"/*.sql; do
-      b="$(basename "$f")"
-      n=$(psql_run -tA -c "SELECT count(*) FROM schema_migrations WHERE filename='$b';")
-      [ "$n" = "0" ] && echo "$b"
-    done
+    pending_migrations
     exit 0
     ;;
   --verify)
@@ -81,6 +145,15 @@ case "${1:-}" in
 esac
 
 # --- apply --------------------------------------------------------------------
+echo "=== pending (about to apply) ==="
+pending_list="$(pending_migrations)"
+if [ -z "$pending_list" ]; then
+  echo "(none)"
+else
+  echo "$pending_list"
+fi
+echo
+
 applied=0
 for f in "$MIGDIR"/*.sql; do
   b="$(basename "$f")"
@@ -131,4 +204,4 @@ if [ -n "${LEADSOURCE_WORKER_DB_PASSWORD:-}" ]; then
 fi
 
 echo
-echo "$applied migration(s) applied. Run './scripts/migrate.sh --verify' next."
+echo "$applied migration(s) applied. Run './scripts/migrate.sh --target $TARGET --verify' next."

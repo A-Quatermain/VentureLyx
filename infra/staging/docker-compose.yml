@@ -5,7 +5,7 @@
 #                  build
 #   docker compose -f infra/staging/docker-compose.yml --env-file infra/staging/.env \
 #                  up -d --force-recreate
-#   ENVFILE=infra/staging/.env CONTAINER=vx-staging-postgres ./scripts/migrate.sh
+#   ./scripts/migrate.sh --target staging
 #
 # Deliberately NOT the same compose files as production with a different
 # project name — every prod service has a hardcoded container_name

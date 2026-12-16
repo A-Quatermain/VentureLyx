@@ -68,8 +68,8 @@ Expect three containers healthy: `vx-postgres`, `vx-redis`, `vx-minio`.
 ## 4. Migrate and verify
 
 ```bash
-./scripts/migrate.sh
-./scripts/migrate.sh --verify
+./scripts/migrate.sh --target prod
+./scripts/migrate.sh --target prod --verify
 ```
 
 `--verify` must print **two empty result sets** (no unprotected tables, no

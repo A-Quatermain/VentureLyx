@@ -73,5 +73,5 @@ docker compose -f "$COMPOSE" --env-file "$ENVFILE" ps
 
 echo
 echo "=== next ==="
-echo "  ./scripts/migrate.sh          apply schema"
-echo "  ./scripts/migrate.sh --verify confirm tenant isolation"
+echo "  ./scripts/migrate.sh --target prod          apply schema"
+echo "  ./scripts/migrate.sh --target prod --verify  confirm tenant isolation"
