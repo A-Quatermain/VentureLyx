@@ -1,6 +1,5 @@
 import { notFound } from 'next/navigation';
 import { INTERNAL_API_BASE } from '@/lib/config';
-import { Card } from '@/components/ui/Card';
 import { MetaPixel } from '@/components/MetaPixel';
 import { GrowthScanResult, type ScanSummary } from './GrowthScanResult';
 
@@ -26,27 +25,27 @@ async function fetchSummary(id: string): Promise<ScanSummary | null> {
   return res.json() as Promise<ScanSummary>;
 }
 
-export default async function GrowthScanResultPage({
-  params, searchParams,
-}: {
-  params: Promise<{ id: string }>;
-  searchParams: Promise<{ src?: string }>;
-}) {
+export default async function GrowthScanResultPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { src } = await searchParams;
   const initial = await fetchSummary(id);
   if (!initial) notFound();
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background p-6">
+    <main className="min-h-screen bg-background">
       <MetaPixel />
-      <Card className="w-full max-w-md p-8">
-        <p className="font-display text-lg font-bold tracking-tight">Your Growth Scan results</p>
-        <p className="mt-1 text-sm text-muted-foreground">
+      <div className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-6 py-16 text-center">
+        <img src="/brand/logo-full.png" alt="Venturelyx" className="mb-8 h-9 w-auto" />
+        <p className="font-display text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+          Free Growth Scan
+        </p>
+        <h1 className="mt-2 font-display text-2xl font-bold tracking-tight">Your results</h1>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
           See your site&rsquo;s health score and growth opportunities. No obligation.
         </p>
-        <GrowthScanResult scanId={id} initial={initial} fromAd={src === 'ad'} />
-      </Card>
+        <div className="mt-8 w-full rounded-xl border border-border bg-surface p-6 text-left shadow-sm">
+          <GrowthScanResult scanId={id} initial={initial} />
+        </div>
+      </div>
     </main>
   );
 }
