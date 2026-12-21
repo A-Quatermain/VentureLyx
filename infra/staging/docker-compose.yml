@@ -19,7 +19,7 @@
 # touches any of them. "No Grow sending" is true here because the
 # sending process doesn't exist in this stack, not because of a flag.
 #
-# LAN-only: api/web bind to this host's own LAN address
+# LAN-only: api/web/mailpit bind to this host's own LAN address
 # (infra/staging/.env's STAGING_LAN_IP — same address MINIO_BIND_IP
 # already uses), never 0.0.0.0, never added to infra/caddy/Caddyfile or
 # the Cloudflare tunnel. Stripe webhooks can't reach a LAN address
@@ -27,6 +27,18 @@
 # ${STAGING_LAN_IP}:3101/v1/billing/webhook` (test mode) whenever you're
 # actively testing a flow that depends on them; that's an outbound-only
 # connection to Stripe, not inbound exposure.
+#
+# Part B: mailpit is this stack's own mail catcher — every transactional
+# and Grow-style email api/lib/email.ts sends lands here instead of a
+# real inbox, so a staging test can actually read what would have been
+# sent (previously: SMTP_HOST was unset, so every send just logged
+# status='failed' to email_log with no way to see the content — see
+# the "staging has no SMTP" note this was built to fix). Its SMTP port
+# (1025) is never published to the host — the api container reaches it
+# over the internal `venturelyx-staging` network only — just its web UI
+# (8025), and that only on the LAN address, same as api/web above.
+# Prod is untouched: prod's own compose files have no mailpit service,
+# and prod's SMTP config (platform_smtp_config / SMTP_HOST) is unchanged.
 
 name: venturelyx-staging
 
@@ -113,6 +125,30 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "2" }
 
+  mailpit:
+    image: axllent/mailpit:v1.21
+    container_name: vx-staging-mailpit
+    restart: unless-stopped
+    networks: [venturelyx-staging]
+    environment:
+      MP_MAX_MESSAGES: 500
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    # No ports entry for 1025 (SMTP) — api reaches it as mailpit:1025 over
+    # the internal network only. Only the web UI is published, LAN-only.
+    ports:
+      - "${STAGING_LAN_IP}:8025:8025"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8025/ > /dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "2" }
+
   api:
     build:
       # Repo root, same as docker-compose.app.yml's api service — ".." is
@@ -146,10 +182,17 @@ services:
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      # Part B: this stack's own mail catcher (lib/email.ts falls back to
+      # SMTP_HOST/PORT when platform_smtp_config has no row, which staging
+      # never sets) — no auth, no TLS, internal network only.
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
     depends_on:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      mailpit:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
