@@ -109,8 +109,27 @@ FL_AREA_CODES = {
 CONTACT_PATHS = ["/contact", "/contact-us", "/about"]
 MAX_PAGES_PER_SITE = 4
 
-ZB_DEFINITIVE_BAD = {"invalid", "spamtrap", "abuse", "do_not_mail"}
-ZB_OK_MAP = {"valid": "valid", "catch-all": "unknown", "unknown": "unknown"}
+# Part A: email verification is a provider interface now (api/src/lib/
+# emailVerifyProviders.ts is the canonical version of this table — keep
+# both in sync). "definitive_bad" statuses mean a confident bad verdict
+# (caller discards the found email entirely); "ok_map" statuses map onto
+# this module's own valid|risky|unknown vocabulary; anything else
+# (including a provider-side error/timeout) falls through to
+# "found_unverified" — never treated as proof the mailbox is bad.
+EMAIL_VERIFY_STATUS_MAPS: dict[str, dict] = {
+    "zerobounce": {
+        "definitive_bad": {"invalid", "spamtrap", "abuse", "do_not_mail"},
+        "ok_map": {"valid": "valid", "catch-all": "unknown", "unknown": "unknown"},
+    },
+    "millionverifier": {
+        "definitive_bad": {"invalid", "disposable"},
+        "ok_map": {"ok": "valid", "catch_all": "unknown", "unknown": "unknown"},
+    },
+    "neverbounce": {
+        "definitive_bad": {"invalid", "disposable"},
+        "ok_map": {"valid": "valid", "catchall": "unknown", "unknown": "unknown"},
+    },
+}
 
 
 def is_virtual_or_agent_address(ra_name: str | None) -> bool:
@@ -369,32 +388,56 @@ async def brave_search_transient(client: httpx.AsyncClient, query: str, api_key:
         return "error", []
 
 
-async def verify_email_zerobounce(client: httpx.AsyncClient, email: str, api_key: str | None) -> tuple[str | None, str | None]:
+async def verify_email(
+    client: httpx.AsyncClient, email: str, provider: str | None, api_key: str | None,
+) -> tuple[str | None, str | None]:
     """Returns (status, detail). status is 'valid'|'risky'|'unknown' (a real
     verify ran), 'found_unverified' (couldn't verify — balance, error, no
-    key), or 'discard' (ZeroBounce confidently says this mailbox doesn't
-    work — the caller drops the email entirely rather than reporting a
-    known-bad address as a found contact). api_key is this org's own
-    ZeroBounce key (email_verify_provider_keys, 056_email_verify_provider_key.sql)
-    — None means the org hasn't configured one, same "skip, don't fail"
-    treatment as a Brave key that isn't set (brave_search_transient above)."""
-    if not api_key:
-        return "found_unverified", "no ZeroBounce key configured for this org"
+    key/provider), or 'discard' (the provider confidently says this mailbox
+    doesn't work — the caller drops the email entirely rather than
+    reporting a known-bad address as a found contact). provider/api_key
+    come from get_active_email_verify_provider() below — either being None
+    means the org hasn't configured one, same "skip, don't fail" treatment
+    as a Brave key that isn't set (brave_search_transient above)."""
+    if not api_key or not provider:
+        return "found_unverified", "no email-verify provider configured for this org"
+    maps = EMAIL_VERIFY_STATUS_MAPS.get(provider)
+    if not maps:
+        return "found_unverified", f"unrecognized provider: {provider}"
     try:
-        r = await client.get(
-            "https://api.zerobounce.net/v2/validate",
-            params={"api_key": api_key, "email": email}, timeout=FETCH_TIMEOUT_S,
-        )
-        body = r.json()
+        if provider == "zerobounce":
+            r = await client.get(
+                "https://api.zerobounce.net/v2/validate",
+                params={"api_key": api_key, "email": email}, timeout=FETCH_TIMEOUT_S,
+            )
+            body = r.json()
+            if isinstance(body, dict) and body.get("error"):
+                return "found_unverified", str(body["error"])[:200]
+            status = body.get("status") if isinstance(body, dict) else None
+        elif provider == "millionverifier":
+            r = await client.get(
+                "https://api.millionverifier.com/api/v3/",
+                params={"api": api_key, "email": email, "timeout": 10}, timeout=FETCH_TIMEOUT_S,
+            )
+            body = r.json()
+            if isinstance(body, dict) and body.get("error"):
+                return "found_unverified", str(body["error"])[:200]
+            status = body.get("result") if isinstance(body, dict) else None
+        else:  # neverbounce
+            r = await client.get(
+                "https://api.neverbounce.com/v4/single/check",
+                params={"key": api_key, "email": email}, timeout=FETCH_TIMEOUT_S,
+            )
+            body = r.json()
+            if isinstance(body, dict) and body.get("status") != "success":
+                return "found_unverified", str(body.get("message") or body.get("status"))[:200]
+            status = body.get("result") if isinstance(body, dict) else None
     except Exception as e:
         return "found_unverified", str(e)[:200]
-    if isinstance(body, dict) and body.get("error"):
-        return "found_unverified", str(body["error"])[:200]
-    status = body.get("status") if isinstance(body, dict) else None
-    if status in ZB_DEFINITIVE_BAD:
+    if status in maps["definitive_bad"]:
         return "discard", f"provider:{status}"
-    if status in ZB_OK_MAP:
-        return ZB_OK_MAP[status], None
+    if status in maps["ok_map"]:
+        return maps["ok_map"][status], None
     return "found_unverified", f"unrecognized status: {status}"
 
 
@@ -444,18 +487,36 @@ def get_usable_provider_key(conn, org_id: str) -> dict | None:
     return {"key": key, "used_this_month": used}
 
 
-def get_zerobounce_key(conn, org_id: str) -> str | None:
+def get_active_email_verify_provider(conn, org_id: str) -> tuple[str, str] | None:
+    """This org's chosen provider + decrypted key, or None if it has none
+    set up — same contract as the old get_zerobounce_key: callers treat
+    None as "skip verification," never as an error. Mirrors api/src/lib/
+    emailVerifyProviders.ts's getActiveEmailVerifyProvider() — keep both in
+    sync, including the "unset defaults to zerobounce" rule (060_email_
+    verify_providers.sql), so an org configured before Part A keeps
+    working with no settings change."""
+    with db.tenant_tx(conn, org_id) as cur:
+        cur.execute(
+            """SELECT settings->>'email_verify_active_provider' AS active_provider
+                 FROM organizations WHERE id = %(org_id)s""",
+            {"org_id": org_id},
+        )
+        org_row = cur.fetchone()
+    provider = (org_row["active_provider"] if org_row else None) or "zerobounce"
+    if provider not in ("zerobounce", "millionverifier", "neverbounce"):
+        return None
+
     with db.tenant_tx(conn, org_id) as cur:
         cur.execute(
             """SELECT key_enc, key_iv, key_tag FROM email_verify_provider_keys
-                WHERE org_id = %(org_id)s AND provider = 'zerobounce'
+                WHERE org_id = %(org_id)s AND provider = %(provider)s
                   AND revoked_at IS NULL AND status != 'invalid'""",
-            {"org_id": org_id},
+            {"org_id": org_id, "provider": provider},
         )
         row = cur.fetchone()
     if not row:
         return None
-    return vault.decrypt_secret(row["key_enc"], row["key_iv"], row["key_tag"])
+    return provider, vault.decrypt_secret(row["key_enc"], row["key_iv"], row["key_tag"])
 
 
 def record_brave_usage(conn, org_id: str, outcome: str) -> None:
@@ -482,7 +543,10 @@ def record_brave_usage(conn, org_id: str, outcome: str) -> None:
         )
 
 
-async def enrich_one(client: httpx.AsyncClient, lead: dict, provider_key: dict | None, zerobounce_key: str | None) -> dict:
+async def enrich_one(
+    client: httpx.AsyncClient, lead: dict, provider_key: dict | None,
+    active_email_verify: tuple[str, str] | None,
+) -> dict:
     raw = lead["raw"]
     name = raw.get("corp_name") or raw.get("name") or ""
     now = datetime.now(timezone.utc)
@@ -541,9 +605,10 @@ async def enrich_one(client: httpx.AsyncClient, lead: dict, provider_key: dict |
             result["phone"], result["phone_source"], result["phone_found_at"] = phone, "own_site", now
 
         if email:
-            verify_status, _detail = await verify_email_zerobounce(client, email, zerobounce_key)
+            provider, api_key = active_email_verify if active_email_verify else (None, None)
+            verify_status, _detail = await verify_email(client, email, provider, api_key)
             if verify_status == "discard":
-                pass  # ZeroBounce confidently says this mailbox doesn't work — don't report it as found
+                pass  # provider confidently says this mailbox doesn't work — don't report it as found
             else:
                 result["email"], result["email_source"], result["email_found_at"] = email, "own_site", now
                 if verify_status == "found_unverified":
@@ -603,7 +668,7 @@ def save_enrichment(conn, org_id: str, lead_id: str, attempt_count_before: int, 
 async def run_enrichment(conn, org_id: str, max_leads: int) -> dict:
     leads = get_leads_to_enrich(conn, org_id, max_leads)
     provider_key = get_usable_provider_key(conn, org_id)
-    zerobounce_key = get_zerobounce_key(conn, org_id)
+    active_email_verify = get_active_email_verify_provider(conn, org_id)
     brave_disabled_this_run = provider_key is None
 
     counts = {
@@ -619,7 +684,7 @@ async def run_enrichment(conn, org_id: str, max_leads: int) -> dict:
         for lead in leads:
             lead_started = datetime.now(timezone.utc)
             use_key = None if brave_disabled_this_run else provider_key
-            result = await enrich_one(client, lead, use_key, zerobounce_key)
+            result = await enrich_one(client, lead, use_key, active_email_verify)
 
             if result["_brave_outcome"] is not None:
                 record_brave_usage(conn, org_id, result["_brave_outcome"])

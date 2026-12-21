@@ -11,16 +11,16 @@
  *   2. Domain is a known disposable/junk provider (the disposable-email-
  *      domains package — a maintained list of ~120k domains, not something
  *      worth hand-curating here).
- *   3. If the org has saved its own ZeroBounce key (Settings > Integrations,
- *      email_verify_provider_keys — 056_email_verify_provider_key.sql), a
- *      real per-mailbox verdict from ZeroBounce — the only layer that can
- *      see a dead/disabled mailbox on an otherwise-healthy domain (an
- *      MX/disposable check alone can't). No key configured -> this layer is
- *      skipped and the contact is persisted as *unverified* (verdict null,
- *      reason 'no_provider_key') rather than defaulting to "valid" from the
- *      MX pass alone — growEnroll.ts holds an unverified contact's
- *      enrollment rather than letting it send. Never fails an import just
- *      because verification isn't configured.
+ *   3. If the org has an active email-verify provider configured (Settings
+ *      > Integrations — ZeroBounce, MillionVerifier or NeverBounce; see
+ *      lib/emailVerifyProviders.ts), a real per-mailbox verdict from it —
+ *      the only layer that can see a dead/disabled mailbox on an otherwise-
+ *      healthy domain (an MX/disposable check alone can't). No provider
+ *      configured -> this layer is skipped and the contact is persisted as
+ *      *unverified* (verdict null, reason 'no_provider_key') rather than
+ *      defaulting to "valid" from the MX pass alone — growEnroll.ts holds
+ *      an unverified contact's enrollment rather than letting it send.
+ *      Never fails an import just because verification isn't configured.
  *
  * verdict meanings (outcome routing lives in routes/grow.ts):
  *   excluded — don't enroll; caller moves the row into its rejections list
@@ -43,6 +43,7 @@
 import { resolveMx } from 'node:dns/promises';
 import { createRequire } from 'node:module';
 import type { GrowContactRow, Rejection } from './growContactImport.js';
+import { verifyWithProvider, type EmailVerifyProviderKind } from './emailVerifyProviders.js';
 
 const require = createRequire(import.meta.url);
 const DISPOSABLE_DOMAINS: string[] = require('disposable-email-domains');
@@ -112,62 +113,18 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-interface ProviderVerdict {
-  verdict: VerifyVerdict | null;
-  reason: string;
-}
-
-// verdict: null = excluded (reject + suppress, routed to rejections —
-// applyEmailVerification() below never inserts these). 'catch-all' is
-// deliberately 'unknown', not a verdict of its own: many school domains
-// accept everything at SMTP, so catch-all is neither proof of good nor
-// bad and must still import, flagged, same as a genuine unknown — never
-// silently dropped. 'toxic' has no ZeroBounce-side definition agreed yet
-// (not in the reject list the brief gave); falls through to the
-// `!mapped` branch below (imported, flagged unknown) until that's decided.
-const ZEROBOUNCE_STATUS_MAP: Record<string, ProviderVerdict> = {
-  valid: { verdict: 'valid', reason: 'provider:valid' },
-  invalid: { verdict: null, reason: 'provider:invalid' },
-  spamtrap: { verdict: null, reason: 'provider:spamtrap' },
-  abuse: { verdict: null, reason: 'provider:abuse' },
-  do_not_mail: { verdict: null, reason: 'provider:do_not_mail' },
-  'catch-all': { verdict: 'unknown', reason: 'provider:catch_all' },
-  unknown: { verdict: 'unknown', reason: 'provider:unknown' },
-};
-
-async function verifyWithZeroBounce(email: string, apiKey: string): Promise<ProviderVerdict | null> {
-  try {
-    const url = `https://api.zerobounce.net/v2/validate?api_key=${encodeURIComponent(apiKey)}&email=${encodeURIComponent(email)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-    if (!res.ok) {
-      console.warn('ZeroBounce HTTP error — falling back to MX/disposable verdict', { email, status: res.status });
-      return null;
-    }
-    const body = await res.json() as { status?: string };
-    const mapped = body.status ? ZEROBOUNCE_STATUS_MAP[body.status] : undefined;
-    if (!mapped) {
-      console.warn('ZeroBounce returned an unrecognized status — treating as unknown', { email, status: body.status });
-      return { verdict: 'unknown', reason: `provider:${body.status ?? 'unrecognized'}` };
-    }
-    return mapped;
-  } catch (err) {
-    console.warn('ZeroBounce call failed — falling back to MX/disposable verdict',
-      { email, err: err instanceof Error ? err.message : String(err) });
-    return null;
-  }
-}
-
 export interface VerifyBatchRow {
   email: string;
   recipient_domain: string;
 }
 
 /** One pass over a whole import batch: MX lookups deduped per unique
- *  domain, ZeroBounce calls (only if the org has its own key — null means
- *  skip, not "use a shared fallback") bounded to a modest concurrency so a
- *  multi-thousand-row file doesn't fire that many requests at once. */
+ *  domain, provider calls (only if the org has an active provider set up —
+ *  null means skip, not "use a shared fallback") bounded to a modest
+ *  concurrency so a multi-thousand-row file doesn't fire that many
+ *  requests at once. */
 export async function verifyBatch(
-  rows: VerifyBatchRow[], zeroBounceApiKey: string | null,
+  rows: VerifyBatchRow[], activeProvider: { provider: EmailVerifyProviderKind; apiKey: string } | null,
 ): Promise<Map<string, VerifyOutcome>> {
   const uniqueDomains = [...new Set(rows.map((r) => r.recipient_domain.toLowerCase()))];
   const mxByDomain = new Map<string, boolean | null>();
@@ -195,20 +152,20 @@ export async function verifyBatch(
       return;
     }
 
-    // hasMx === true from here on. No key configured -> unverified, held
+    // hasMx === true from here on. No active provider -> unverified, held
     // (growEnroll.ts), not defaulted to "valid" just because the domain
     // itself resolves — a resolving domain says nothing about this one
     // mailbox. A key failing to be usable is the same "don't know" outcome.
-    if (!zeroBounceApiKey) {
+    if (!activeProvider) {
       outcomes.set(email, { excluded: false, verdict: null, reason: 'no_provider_key', isRoleAddress: roleAddress });
       return;
     }
-    const provider = await verifyWithZeroBounce(row.email, zeroBounceApiKey);
-    if (!provider) {
+    const verdict = await verifyWithProvider(activeProvider.provider, row.email, activeProvider.apiKey);
+    if (!verdict) {
       outcomes.set(email, { excluded: false, verdict: null, reason: 'provider_call_failed', isRoleAddress: roleAddress });
       return;
     }
-    outcomes.set(email, { excluded: provider.verdict === null, verdict: provider.verdict, reason: provider.reason, isRoleAddress: roleAddress });
+    outcomes.set(email, { excluded: verdict.verdict === null, verdict: verdict.verdict, reason: verdict.reason, isRoleAddress: roleAddress });
   });
 
   return outcomes;
@@ -231,12 +188,12 @@ export async function applyEmailVerification(
   accepted: GrowContactRow[],
   rejections: Rejection[],
   acceptedLines: Map<string, number>,
-  zeroBounceApiKey: string | null,
+  activeProvider: { provider: EmailVerifyProviderKind; apiKey: string } | null,
 ): Promise<{ accepted: GrowContactRow[]; rejections: Rejection[] }> {
   if (accepted.length === 0) return { accepted, rejections };
 
   const outcomes = await verifyBatch(
-    accepted.map((c) => ({ email: c.email, recipient_domain: c.recipient_domain })), zeroBounceApiKey,
+    accepted.map((c) => ({ email: c.email, recipient_domain: c.recipient_domain })), activeProvider,
   );
 
   const survivors: GrowContactRow[] = [];

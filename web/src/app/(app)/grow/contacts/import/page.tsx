@@ -586,9 +586,9 @@ export default function GrowContactsImportPage() {
               won&rsquo;t be added at all. Risky, unknown, and unverified contacts are added but held — they won&rsquo;t
               be sent to until released from the campaign page.
             </p>
-            {!summary.zeroBounceConfigured && (
+            {!summary.emailVerifyProviderConfigured && (
               <p className="border-t border-border bg-warning/5 px-4 py-2 text-xs text-muted-foreground">
-                No ZeroBounce key is saved for this business, so email verification was skipped —{' '}
+                No email verification provider is set up for this business, so verification was skipped —{' '}
                 {summary.unverifiedCount} contact{summary.unverifiedCount === 1 ? '' : 's'} above will be held.{' '}
                 <Link href="/settings" className="text-primary underline">Add a key in Settings</Link> to verify
                 automatically, or release held contacts yourself from the campaign page.

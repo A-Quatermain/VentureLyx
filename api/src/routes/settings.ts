@@ -15,7 +15,9 @@ import { HttpError } from '../plugins/context.js';
 import { moduleGate } from '../lib/moduleAccess.js';
 import { hashIntakeKey } from './operateIntake.js';
 import { DEFAULT_AUTO_REPLY_TEMPLATE } from '../lib/leadAutoReply.js';
-import { testZeroBounceKey } from '../lib/emailVerifyProviderKey.js';
+import {
+  testProviderKey, EMAIL_VERIFY_PROVIDERS, type EmailVerifyProviderKind,
+} from '../lib/emailVerifyProviders.js';
 import { testMetaIntegration } from '../lib/metaCapi.js';
 import { normalizeGoogleReviewLink } from '../lib/reviewLink.js';
 
@@ -406,21 +408,69 @@ export default async function settingsRoutes(app: FastifyInstance) {
     });
   });
 
-  // ---- Bring-your-own ZeroBounce key (email verification) ------------------
+  // ---- Bring-your-own email verification key (Part A: provider interface) --
   // Shared by Grow (verify-on-import) and LeadSource (enrichment) — one
-  // credential, one card, since both features hit the same ZeroBounce
-  // account either way. Owner-only, same reasoning as the Brave Search key
+  // card, three possible providers (ZeroBounce, MillionVerifier,
+  // NeverBounce; lib/emailVerifyProviders.ts). An org may save a key for
+  // more than one provider at once; `active` says which one Grow/LeadSource
+  // actually call. Owner-only, same reasoning as the Brave Search key
   // (leadsource.ts): this is a billing-relevant external credential, not a
-  // day-to-day operational setting. Never returns the plaintext key.
-  app.get('/settings/email-verify/provider-key', async (req) => {
+  // day-to-day operational setting. Never returns a plaintext key.
+  const PROVIDER_PARAM = z.object({ provider: z.enum(['zerobounce', 'millionverifier', 'neverbounce']) });
+
+  // Overview: every provider's saved-key status (or null) plus which one is
+  // active, in one round trip — the Settings card renders all three from
+  // this alone.
+  app.get('/settings/email-verify', async (req) => {
     req.requireRole('owner');
-    return req.db((q) =>
-      q.one(
-        `SELECT key_last4, status, last_credits, last_tested_at, last_error, created_at
+    return req.db(async (q) => {
+      const org = await q.one<{ settings: Record<string, unknown> | null }>(
+        `SELECT settings FROM organizations WHERE id = app.current_org()`,
+      );
+      const active = (org?.settings?.email_verify_active_provider as string | undefined) ?? 'zerobounce';
+      const rows = await q.rows<{
+        provider: EmailVerifyProviderKind; key_last4: string; status: string;
+        last_credits: number | null; last_tested_at: string | null; last_error: string | null; created_at: string;
+      }>(
+        `SELECT provider, key_last4, status, last_credits, last_tested_at, last_error, created_at
            FROM email_verify_provider_keys
-          WHERE org_id = app.current_org() AND provider = 'zerobounce' AND revoked_at IS NULL`,
-      ),
-    );
+          WHERE org_id = app.current_org() AND revoked_at IS NULL`,
+      );
+      const byProvider = new Map(rows.map((r) => [r.provider, r]));
+      return {
+        activeProvider: active,
+        providers: Object.fromEntries(EMAIL_VERIFY_PROVIDERS.map((p) => [p, byProvider.get(p) ?? null])),
+      };
+    });
+  });
+
+  // Which saved key Grow/LeadSource actually use. Refuses to activate a
+  // provider with no usable (non-revoked, non-invalid) key saved — picking
+  // one silently doing nothing because there's no key behind it would be a
+  // confusing dead end.
+  app.put('/settings/email-verify/active', async (req) => {
+    req.requireRole('owner');
+    const sess = req.requireAuth();
+    const { provider } = PROVIDER_PARAM.parse(req.body);
+
+    return req.db(async (q) => {
+      const row = await q.one<{ id: string }>(
+        `SELECT id FROM email_verify_provider_keys
+          WHERE org_id = app.current_org() AND provider = $1 AND revoked_at IS NULL AND status != 'invalid'`,
+        [provider],
+      );
+      if (!row) throw new HttpError(400, `Save a working ${provider} key before making it active.`, 'invalid_input');
+      await q.exec(
+        `UPDATE organizations SET settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{email_verify_active_provider}', to_jsonb($1::text))
+          WHERE id = app.current_org()`,
+        [provider],
+      );
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.email_verify.set_active', ip: req.ip,
+        diff: { provider },
+      });
+      return { ok: true };
+    });
   });
 
   // apiKey is optional — an omitted/blank value is a no-op (same as the
@@ -428,10 +478,11 @@ export default async function settingsRoutes(app: FastifyInstance) {
   // There's no other field on this form, so a blank submit only ever
   // happens when the owner clicks Save without typing a new key; silently
   // doing nothing is correct there, not an error.
-  app.put('/settings/email-verify/provider-key', async (req) => {
+  app.put('/settings/email-verify/providers/:provider', async (req) => {
     req.requireRole('owner');
     const sess = req.requireAuth();
-    const { apiKey } = z.object({ apiKey: z.string().trim().min(20).max(300).optional() }).parse(req.body);
+    const { provider } = PROVIDER_PARAM.parse(req.params);
+    const { apiKey } = z.object({ apiKey: z.string().trim().min(10).max(300).optional() }).parse(req.body);
     if (!apiKey) return { ok: true };
 
     const { enc, iv, tag } = encryptSecret(apiKey);
@@ -440,63 +491,82 @@ export default async function settingsRoutes(app: FastifyInstance) {
     return req.db(async (q) => {
       await q.exec(
         `INSERT INTO email_verify_provider_keys (org_id, provider, key_enc, key_iv, key_tag, key_last4, created_by)
-         VALUES (app.current_org(), 'zerobounce', $1, $2, $3, $4, $5)
+         VALUES (app.current_org(), $6, $1, $2, $3, $4, $5)
          ON CONFLICT (org_id, provider) WHERE revoked_at IS NULL DO UPDATE SET
            key_enc = $1, key_iv = $2, key_tag = $3, key_last4 = $4,
            status = 'untested', last_credits = NULL, last_tested_at = NULL, last_error = NULL,
            created_by = $5, created_at = now()`,
-        [enc, iv, tag, last4, sess.user_id],
+        [enc, iv, tag, last4, sess.user_id, provider],
       );
       await audit(q, {
         orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.email_verify_key.save', ip: req.ip,
-        diff: { key_last4: last4 },
+        diff: { provider, key_last4: last4 },
       });
       return { ok: true };
     });
   });
 
-  app.post('/settings/email-verify/provider-key/test', async (req) => {
+  app.post('/settings/email-verify/providers/:provider/test', async (req) => {
     req.requireRole('owner');
     const sess = req.requireAuth();
+    const { provider } = PROVIDER_PARAM.parse(req.params);
 
     const row = await req.db((q) =>
       q.one<{ key_enc: Buffer; key_iv: Buffer; key_tag: Buffer }>(
         `SELECT key_enc, key_iv, key_tag FROM email_verify_provider_keys
-          WHERE org_id = app.current_org() AND provider = 'zerobounce' AND revoked_at IS NULL`,
+          WHERE org_id = app.current_org() AND provider = $1 AND revoked_at IS NULL`,
+        [provider],
       ),
     );
-    if (!row) throw new HttpError(404, 'No ZeroBounce key saved yet', 'not_found');
+    if (!row) throw new HttpError(404, 'No key saved yet for this provider', 'not_found');
 
     const plain = decryptSecret(row.key_enc, row.key_iv, row.key_tag);
-    const { result, detail, credits } = await testZeroBounceKey(plain);
+    const { result, detail, credits } = await testProviderKey(provider, plain);
 
     return req.db(async (q) => {
       await q.exec(
         `UPDATE email_verify_provider_keys SET status = $1, last_credits = $2, last_tested_at = now(), last_error = $3
-          WHERE org_id = app.current_org() AND provider = 'zerobounce' AND revoked_at IS NULL`,
-        [result, credits, detail],
+          WHERE org_id = app.current_org() AND provider = $4 AND revoked_at IS NULL`,
+        [result, credits, detail, provider],
       );
       await audit(q, {
         orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.email_verify_key.test', ip: req.ip,
-        diff: { result },
+        diff: { provider, result },
       });
       return { result, detail, credits };
     });
   });
 
-  app.delete('/settings/email-verify/provider-key', async (req) => {
+  app.delete('/settings/email-verify/providers/:provider', async (req) => {
     req.requireRole('owner');
     const sess = req.requireAuth();
+    const { provider } = PROVIDER_PARAM.parse(req.params);
 
     return req.db(async (q) => {
       const row = await q.one<{ id: string }>(
         `UPDATE email_verify_provider_keys SET revoked_at = now()
-          WHERE org_id = app.current_org() AND provider = 'zerobounce' AND revoked_at IS NULL
+          WHERE org_id = app.current_org() AND provider = $1 AND revoked_at IS NULL
         RETURNING id`,
+        [provider],
       );
-      if (!row) throw new HttpError(404, 'No ZeroBounce key saved yet', 'not_found');
+      if (!row) throw new HttpError(404, 'No key saved yet for this provider', 'not_found');
+      // De-activate if this was the active provider — never leave
+      // email_verify_active_provider pointing at a key that no longer
+      // exists (getActiveEmailVerifyProvider's own lookup would just
+      // silently return null, but the Settings UI would still show it
+      // "selected" with nothing behind it).
+      const org = await q.one<{ settings: Record<string, unknown> | null }>(
+        `SELECT settings FROM organizations WHERE id = app.current_org()`,
+      );
+      if (((org?.settings?.email_verify_active_provider as string | undefined) ?? 'zerobounce') === provider) {
+        await q.exec(
+          `UPDATE organizations SET settings = (coalesce(settings, '{}'::jsonb) - 'email_verify_active_provider')
+            WHERE id = app.current_org()`,
+        );
+      }
       await audit(q, {
         orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.email_verify_key.remove', ip: req.ip,
+        diff: { provider },
       });
       return { ok: true };
     });

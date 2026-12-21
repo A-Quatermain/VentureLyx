@@ -3,7 +3,7 @@
  *
  * Bring-your-own Meta dataset (058_meta_capi_high_value_leads.sql) —
  * one integration per org, same vault-encrypted-credential convention
- * as every other BYOK integration in this app (emailVerifyProviderKey.ts).
+ * as every other BYOK integration in this app (emailVerifyProviders.ts).
  *
  * Every call here is best-effort: it never throws past this file. The
  * callers (operateIntake.ts, operate.ts's deal-stage route,

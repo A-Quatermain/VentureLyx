@@ -30,7 +30,7 @@ import {
 import { ingestFile } from '../lib/growContactImportXlsx.js';
 import { applyEmailVerification } from '../lib/growEmailVerify.js';
 import { enrollContacts } from '../lib/growEnroll.js';
-import { getOrgZeroBounceKey } from '../lib/emailVerifyProviderKey.js';
+import { getActiveEmailVerifyProvider } from '../lib/emailVerifyProviders.js';
 import { classifyBounce } from '../lib/growBounceClassify.js';
 import { generateFallbackDraft } from '../lib/growFallbackDraft.js';
 import type { Querier } from '../lib/db.js';
@@ -2804,9 +2804,9 @@ export default async function growRoutes(app: FastifyInstance) {
     const { records, note } = ingestFile(buffer, filename);
     const expanded = applyMapping(records, mapping);
     const processed = processRecords(expanded, req.ctx.orgId!);
-    const zeroBounceApiKey = await req.db((q) => getOrgZeroBounceKey(q));
+    const activeProvider = await req.db((q) => getActiveEmailVerifyProvider(q));
     const { accepted, rejections } = await applyEmailVerification(
-      processed.accepted, processed.rejections, processed.acceptedLines, zeroBounceApiKey,
+      processed.accepted, processed.rejections, processed.acceptedLines, activeProvider,
     );
     const summary = summarize({ totalRows: expanded.length, accepted, rejections });
 
@@ -2848,7 +2848,7 @@ export default async function growRoutes(app: FastifyInstance) {
         dedupedExisting: Number(existingRow?.n ?? 0),
         skippedAlreadyInAnotherCampaign: Number(skippedRow?.n ?? 0),
         suppressed: Number(suppressedRow?.n ?? 0),
-        zeroBounceConfigured: zeroBounceApiKey !== null,
+        emailVerifyProviderConfigured: activeProvider !== null,
       };
     });
   });
@@ -2865,9 +2865,9 @@ export default async function growRoutes(app: FastifyInstance) {
     // Verification does real DNS/HTTP work — run it before opening the
     // transaction below, not inside it, so a slow provider call never
     // holds a DB connection idle.
-    const zeroBounceApiKey = await req.db((q) => getOrgZeroBounceKey(q));
+    const activeProvider = await req.db((q) => getActiveEmailVerifyProvider(q));
     const { accepted, rejections } = await applyEmailVerification(
-      processed.accepted, processed.rejections, processed.acceptedLines, zeroBounceApiKey,
+      processed.accepted, processed.rejections, processed.acceptedLines, activeProvider,
     );
     const summary = summarize({ totalRows: expanded.length, accepted, rejections });
 

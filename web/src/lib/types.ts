@@ -1335,15 +1335,24 @@ export interface LeadSourceProviderKey {
   created_at: string;
 }
 
-// Shared by Grow (verify-on-import) and LeadSource (enrichment) — one
-// ZeroBounce key, one Settings card, for both.
+// Part A: email verification is a provider interface (ZeroBounce,
+// MillionVerifier, NeverBounce) — shared by Grow (verify-on-import) and
+// LeadSource (enrichment), one Settings card for all three.
+export type EmailVerifyProviderKind = 'zerobounce' | 'millionverifier' | 'neverbounce';
+
 export interface EmailVerifyProviderKey {
+  provider: EmailVerifyProviderKind;
   key_last4: string;
   status: 'untested' | 'ok' | 'invalid' | 'error';
   last_credits: number | null;
   last_tested_at: string | null;
   last_error: string | null;
   created_at: string;
+}
+
+export interface EmailVerifyOverview {
+  activeProvider: EmailVerifyProviderKind;
+  providers: Record<EmailVerifyProviderKind, EmailVerifyProviderKey | null>;
 }
 
 // ---- Operate intake keys --------------------------------------------------
@@ -1709,10 +1718,11 @@ export interface GrowImportPreviewResponse extends GrowImportSummary {
   skippedAlreadyInAnotherCampaign: number;
   /** Already on this org's do-not-contact list — won't be enrolled. */
   suppressed: number;
-  /** false = this org has no ZeroBounce key saved (Settings) — every
+  /** false = this org has no active email-verify provider configured
+   *  (Settings — ZeroBounce, MillionVerifier or NeverBounce) — every
    *  contact here that would otherwise have been "valid" is unverified
    *  and held instead. */
-  zeroBounceConfigured: boolean;
+  emailVerifyProviderConfigured: boolean;
 }
 
 export interface GrowImportCommitResponse extends GrowImportSummary {

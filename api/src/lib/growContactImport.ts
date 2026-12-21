@@ -347,8 +347,8 @@ export interface ImportSummary {
   validCount: number;
   riskyCount: number;
   unknownCount: number;
-  /** verdict null but not excluded — no ZeroBounce key configured, or a
-   *  transient provider failure. Enrolled held, same as risky/unknown. */
+  /** verdict null but not excluded — no email-verify provider configured,
+   *  or a transient provider failure. Enrolled held, same as risky/unknown. */
   unverifiedCount: number;
   roleAddressCount: number;
 }
