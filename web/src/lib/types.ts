@@ -437,6 +437,25 @@ export interface Review {
   responded_at: string | null;
 }
 
+// ---- Build (docs/specs/build-module.md) -----------------------------------
+
+export type BuildActionKind = 'lead_followup' | 'review_request' | 'review_reply' | 'deal_followup' | 'growth_scan_fix';
+export type BuildActionStatus = 'proposed' | 'approved' | 'rejected' | 'snoozed' | 'sent' | 'expired';
+
+export interface BuildAction {
+  id: string;
+  kind: BuildActionKind;
+  entity_type: string;
+  entity_id: string;
+  reason: string;
+  channel: 'email' | 'sms' | null;
+  draft_subject: string | null;
+  draft_body: string | null;
+  status: BuildActionStatus;
+  snoozed_until: string | null;
+  proposed_at: string;
+}
+
 // ---- Operate -------------------------------------------------------------
 export interface Lead {
   id: string;

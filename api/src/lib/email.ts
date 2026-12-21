@@ -92,7 +92,8 @@ export type EmailTemplate =
   | 'password_reset' | 'email_verification' | 'org_invite'
   | 'billing_receipt' | 'billing_payment_failed' | 'waitlist_confirmation'
   | 'growth_scan_report' | 'payment_link' | 'onboarding_welcome' | 'smtp_test'
-  | 'lead_owner_alert' | 'lead_auto_reply' | 'review_request';
+  | 'lead_owner_alert' | 'lead_auto_reply' | 'review_request'
+  | 'build_action' | 'build_digest';
 
 export interface SendEmailInput {
   to: string;

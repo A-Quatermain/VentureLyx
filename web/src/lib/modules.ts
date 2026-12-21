@@ -30,7 +30,8 @@ export interface ModuleInfo {
 export const MODULES: ModuleInfo[] = [
   {
     key: 'build', name: 'Build', href: '/build', icon: 'Compass',
-    description: 'Idea → blueprint → brand → site', status: 'soon',
+    description: 'Company memory, a nightly review of what needs attention, one inbox to approve it', status: 'beta',
+    subtitle: 'Approval Inbox live for early-access businesses · open to everyone soon',
   },
   {
     key: 'source', name: 'Source', href: '/source', icon: 'Package',

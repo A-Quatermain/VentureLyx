@@ -805,7 +805,11 @@ function daysSince(iso: string | null): number | null {
   return Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
 }
 
-function buildFollowupPrompt(
+// Exported for lib/buildActions.ts's daily cycle (Build module) — it drafts
+// the exact same shape of message for the exact same reason (a follow-up
+// grounded in one party's real state), just triggered by a nightly sweep
+// instead of a click, so it reuses this prompt rather than forking it.
+export function buildFollowupPrompt(
   org: { name: string; vertical: string | null } | null,
   party: {
     display_name: string; lifecycle: string; last_activity_at: string | null;
@@ -1031,7 +1035,8 @@ function buildCompetitorCritiquePrompt(
   return { system, user };
 }
 
-function buildReviewResponsePrompt(org: { name: string; vertical: string | null } | null): string {
+// Exported for the same reason as buildFollowupPrompt above.
+export function buildReviewResponsePrompt(org: { name: string; vertical: string | null } | null): string {
   return (
     `You are writing a public reply to a customer review for ${org?.name ?? 'this business'}` +
     `${org?.vertical ? ` (a ${org.vertical} business)` : ''}. Write ONE short, warm, professional ` +

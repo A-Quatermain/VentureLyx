@@ -491,6 +491,18 @@ export async function* staticEvents(text: string): AsyncGenerator<AIStreamEvent>
   yield { type: 'done' };
 }
 
+/** streamAI, collected into one string — for a batch caller with no SSE
+ *  reply to pipe to (lib/buildActions.ts's nightly daily cycle). Usage is
+ *  still logged exactly as a streamed call's is; callers still check
+ *  ctx.capExceeded themselves first, same as every streamed route does. */
+export async function completeAI(opts: StreamAIOptions): Promise<string> {
+  let text = '';
+  for await (const event of streamAI(opts)) {
+    if (event.type === 'delta') text += event.text;
+  }
+  return text;
+}
+
 // Same origin list @fastify/cors is configured with in server.ts. Duplicated
 // here (not imported) because streamEventsToSSE has to compute this itself —
 // see the comment below on why.

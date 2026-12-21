@@ -23,11 +23,12 @@ import { Button } from '@/components/ui/Button';
 const NAV_TOP = [{ href: '/home', label: 'Command Center', icon: Gauge }] as const;
 
 // moduleKey matches organizations.modules' own keys (001_platform_core.sql;
-// see api/src/lib/moduleAccess.ts) for the four that are real today. Build
-// and Source have no moduleKey — they're not built at all yet, always
-// "Soon" regardless of any admin toggle, not "Off".
+// see api/src/lib/moduleAccess.ts). Build is real now (docs/specs/
+// build-module.md) — beta, off by default, toggled on per org the same
+// way any other module is; an org without it sees "Off", not "Soon".
+// Source has no moduleKey — it isn't built at all yet.
 const MODULES = [
-  { href: '/build', label: 'Build', icon: Compass, moduleKey: null },
+  { href: '/build', label: 'Build', icon: Compass, moduleKey: 'build' },
   { href: '/source', label: 'Source', icon: Package, moduleKey: null },
   { href: '/operate', label: 'Operate', icon: Kanban, moduleKey: 'operate' },
   { href: '/scaleseo', label: 'ScaleSEO', icon: MagnifyingGlass, moduleKey: 'scaleseo' },
@@ -45,6 +46,7 @@ const NAV_BOTTOM = [
 // isn't a prefix of anything else here, so a simple find() is enough.
 const HELP_ROUTE_MAP: Array<{ prefix: string; slug: string }> = [
   { prefix: '/home', slug: 'modules/command-center' },
+  { prefix: '/build', slug: 'modules/build' },
   { prefix: '/operate', slug: 'modules/operate' },
   { prefix: '/scaleseo', slug: 'modules/scaleseo' },
   { prefix: '/grow', slug: 'modules/grow' },

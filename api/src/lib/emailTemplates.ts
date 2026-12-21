@@ -223,3 +223,34 @@ export function waitlistConfirmationEmail(businessName: string | null): Rendered
     text: `Thanks for your interest in Venturelyx${businessName ? ` for ${businessName}` : ''}.\n\nWe'll reach out as soon as a spot opens up.`,
   };
 }
+
+// Build module (docs/specs/build-module.md) — an AI-drafted lead/deal
+// follow-up, owner-approved and possibly owner-edited before this is ever
+// called, so `body` is treated the same as reviewRequestEmail's `message`:
+// escaped so a literal "<" survives as text, not an XSS boundary.
+export function buildActionEmail(input: { subject: string; body: string }): RenderedEmail {
+  const body = escapeHtml(input.body).replace(/\n/g, '<br>');
+  return {
+    subject: input.subject,
+    html: layout(`<p>${body}</p>`),
+    text: input.body,
+  };
+}
+
+// Build module's morning digest to the owner — "N actions waiting for
+// approval", linking to the Approval Inbox. Never includes any action's
+// own draft content (that's for the inbox itself, not an email), so there
+// is nothing here that needs escaping beyond the org name already handled
+// elsewhere in this file.
+export function buildDigestEmail(count: number, inboxUrl: string): RenderedEmail {
+  const plural = count === 1 ? 'action' : 'actions';
+  return {
+    subject: `${count} ${plural} waiting for approval`,
+    html: layout(`
+      <p>Build has ${count} proposed ${plural} waiting in your Approval Inbox — drafted follow-ups, review replies, and a few other things it noticed, each with the reason it was proposed.</p>
+      ${button('Review in Build', inboxUrl)}
+      <p style="color:#6b7280;font-size:13px;">Nothing here has been sent — every one of these waits for you to approve, edit, reject, or snooze it.</p>
+    `),
+    text: `Build has ${count} proposed ${plural} waiting in your Approval Inbox.\n\n${inboxUrl}\n\nNothing here has been sent — every one of these waits for your approval.`,
+  };
+}

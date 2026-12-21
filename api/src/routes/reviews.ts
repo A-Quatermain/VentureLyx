@@ -14,10 +14,15 @@ import { moduleGate } from '../lib/moduleAccess.js';
 import { sendEmail } from '../lib/email.js';
 import { reviewRequestEmail } from '../lib/emailTemplates.js';
 import { logTimeline } from '../lib/timeline.js';
+import type { Querier } from '../lib/db.js';
 
-const REVIEW_REQUEST_COOLDOWN_DAYS = 90;
+export const REVIEW_REQUEST_COOLDOWN_DAYS = 90;
 
-function defaultDraft(firstName: string, businessName: string): { subject: string; message: string } {
+// Exported for lib/buildActions.ts (Build module daily cycle) — its
+// review_request drafts use the exact same non-AI template the manual
+// "Ask for a review" drawer does, rather than spending AI budget
+// duplicating it.
+export function defaultDraft(firstName: string, businessName: string): { subject: string; message: string } {
   return {
     subject: `A quick favor, ${firstName}?`,
     message: `Hi ${firstName}, thanks for choosing ${businessName}! If you have a minute, we'd really appreciate a quick review — it helps other folks find us.`,
@@ -172,57 +177,77 @@ export default async function reviewsRoutes(app: FastifyInstance) {
     const sess = req.requireAuth();
     const body = reviewRequestInput.parse(req.body);
 
-    return req.db(async (q) => {
-      const org = await q.one<{ settings: Record<string, unknown> | null }>(
-        `SELECT settings FROM organizations WHERE id = app.current_org()`,
-      );
-      const reviewUrl = (org?.settings?.google_review_url as string | undefined) ?? null;
-      if (!reviewUrl) throw new HttpError(400, 'No Google review link is set up — add one in Settings first.', 'invalid_input');
-
-      const party = await q.one<{ last_review_request_at: string | null }>(
-        `SELECT last_review_request_at FROM parties WHERE id = $1 AND deleted_at IS NULL`,
-        [body.partyId],
-      );
-      if (!party) throw new HttpError(404, 'Customer not found', 'not_found');
-      if (party.last_review_request_at) {
-        const next = new Date(party.last_review_request_at);
-        next.setDate(next.getDate() + REVIEW_REQUEST_COOLDOWN_DAYS);
-        if (next > new Date()) {
-          throw new HttpError(409, `Already asked this customer — next eligible ${next.toLocaleDateString()}.`, 'cooldown');
-        }
-      }
-
-      if (body.channel === 'email') {
-        if (!body.subject || !body.message) {
-          throw new HttpError(400, 'Subject and message are required to send an email.', 'invalid_input');
-        }
-        const contact = await q.one<{ email: string | null }>(
-          `SELECT value AS email FROM party_contacts WHERE party_id = $1 AND channel = 'email' ORDER BY is_primary DESC LIMIT 1`,
-          [body.partyId],
-        );
-        if (!contact?.email) throw new HttpError(400, 'This customer has no email on file.', 'invalid_input');
-
-        const { subject, html, text } = reviewRequestEmail({ reviewUrl, subject: body.subject, message: body.message });
-        await sendEmail(q, { to: contact.email, subject, html, text, template: 'review_request', orgId: req.ctx.orgId });
-      } else {
-        const contact = await q.one<{ phone: string | null }>(
-          `SELECT value AS phone FROM party_contacts WHERE party_id = $1 AND channel = 'phone' ORDER BY is_primary DESC LIMIT 1`,
-          [body.partyId],
-        );
-        if (!contact?.phone) throw new HttpError(400, 'This customer has no phone number on file.', 'invalid_input');
-        // The platform sends nothing here — same posture as the lead
-        // sms: flow (routes/operate.ts's sms-draft-opened): the owner's own
-        // phone already opened its Messages app before this call lands,
-        // this just records that it happened.
-      }
-
-      await q.exec(`UPDATE parties SET last_review_request_at = now() WHERE id = $1`, [body.partyId]);
-      await logTimeline(q, {
-        orgId: req.ctx.orgId, partyId: body.partyId, module: 'reviews', eventType: 'review.requested',
-        title: body.channel === 'email' ? 'Asked for a review by email' : 'Asked for a review by text',
-        actorUserId: sess.user_id, actorLabel: sess.full_name,
-      });
-      return { ok: true };
-    });
+    return req.db(async (q) => sendReviewRequest(q, req.ctx.orgId!, {
+      partyId: body.partyId, channel: body.channel, subject: body.subject, message: body.message,
+      actorUserId: sess.user_id, actorLabel: sess.full_name,
+    }));
   });
+}
+
+/**
+ * The actual "Ask for a review" send — cooldown check, the send/hand-off
+ * itself, the party/timeline update. Exported so lib/buildActions.ts's
+ * Build-module Approval Inbox is a second caller of this, not a second
+ * implementation of it: approving a review_request action there must keep
+ * the 90-day cooldown and last_review_request_at bookkeeping exactly in
+ * sync with the manual drawer above, or the two could clear each other's
+ * cooldown incorrectly.
+ */
+export async function sendReviewRequest(
+  q: Querier, orgId: string,
+  input: {
+    partyId: string; channel: 'email' | 'sms'; subject?: string; message?: string;
+    actorUserId: string | null; actorLabel: string | null;
+  },
+): Promise<{ ok: true }> {
+  const org = await q.one<{ settings: Record<string, unknown> | null }>(
+    `SELECT settings FROM organizations WHERE id = app.current_org()`,
+  );
+  const reviewUrl = (org?.settings?.google_review_url as string | undefined) ?? null;
+  if (!reviewUrl) throw new HttpError(400, 'No Google review link is set up — add one in Settings first.', 'invalid_input');
+
+  const party = await q.one<{ last_review_request_at: string | null }>(
+    `SELECT last_review_request_at FROM parties WHERE id = $1 AND deleted_at IS NULL`,
+    [input.partyId],
+  );
+  if (!party) throw new HttpError(404, 'Customer not found', 'not_found');
+  if (party.last_review_request_at) {
+    const next = new Date(party.last_review_request_at);
+    next.setDate(next.getDate() + REVIEW_REQUEST_COOLDOWN_DAYS);
+    if (next > new Date()) {
+      throw new HttpError(409, `Already asked this customer — next eligible ${next.toLocaleDateString()}.`, 'cooldown');
+    }
+  }
+
+  if (input.channel === 'email') {
+    if (!input.subject || !input.message) {
+      throw new HttpError(400, 'Subject and message are required to send an email.', 'invalid_input');
+    }
+    const contact = await q.one<{ email: string | null }>(
+      `SELECT value AS email FROM party_contacts WHERE party_id = $1 AND channel = 'email' ORDER BY is_primary DESC LIMIT 1`,
+      [input.partyId],
+    );
+    if (!contact?.email) throw new HttpError(400, 'This customer has no email on file.', 'invalid_input');
+
+    const { subject, html, text } = reviewRequestEmail({ reviewUrl, subject: input.subject, message: input.message });
+    await sendEmail(q, { to: contact.email, subject, html, text, template: 'review_request', orgId });
+  } else {
+    const contact = await q.one<{ phone: string | null }>(
+      `SELECT value AS phone FROM party_contacts WHERE party_id = $1 AND channel = 'phone' ORDER BY is_primary DESC LIMIT 1`,
+      [input.partyId],
+    );
+    if (!contact?.phone) throw new HttpError(400, 'This customer has no phone number on file.', 'invalid_input');
+    // The platform sends nothing here — same posture as the lead
+    // sms: flow (routes/operate.ts's sms-draft-opened): the owner's own
+    // phone already opened its Messages app before this call lands,
+    // this just records that it happened.
+  }
+
+  await q.exec(`UPDATE parties SET last_review_request_at = now() WHERE id = $1`, [input.partyId]);
+  await logTimeline(q, {
+    orgId, partyId: input.partyId, module: 'reviews', eventType: 'review.requested',
+    title: input.channel === 'email' ? 'Asked for a review by email' : 'Asked for a review by text',
+    actorUserId: input.actorUserId, actorLabel: input.actorLabel,
+  });
+  return { ok: true };
 }
