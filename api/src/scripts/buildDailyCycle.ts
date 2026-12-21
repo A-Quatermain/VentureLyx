@@ -41,13 +41,21 @@ async function main() {
 
   for (const org of orgs) {
     try {
-      const result = await withTenant({ orgId: org.id, userId: null, isStaff: true }, (q) =>
+      // isStaff MUST be false here: runDailyCycleForOrg's own queries carry
+      // no explicit org_id filter of their own, relying entirely on RLS's
+      // `org_id = app.current_org()` to scope them to this one org.
+      // isStaff: true adds `OR app.is_staff()` to that policy, which
+      // bypasses tenant scoping outright — every query would then return
+      // rows from every org in the database, not just this one. (Caught
+      // this the hard way: it did exactly that in prod before this fix —
+      // see the Part C follow-up report.)
+      const result = await withTenant({ orgId: org.id, userId: null, isStaff: false }, (q) =>
         runDailyCycleForOrg(q, org.id),
       );
       // Checks the org's *current* total of proposed actions, not just
       // this run's new ones — an org with nothing new tonight but older
       // proposals still sitting unapproved still gets reminded.
-      const digestSent = await withTenant({ orgId: org.id, userId: null, isStaff: true }, (q) =>
+      const digestSent = await withTenant({ orgId: org.id, userId: null, isStaff: false }, (q) =>
         sendMorningDigestIfNeeded(q, org.id, APP_BASE_URL),
       );
       console.log(
