@@ -36,7 +36,7 @@ export interface GrowthScoreInputs {
   // Reputation (Reviews)
   reviewCount: number;
   avgRating: number | null;         // 0-5
-  reviewsLast90d: number;
+  reviewsLast30d: number;
   repliedCount: number;             // response_status = 'published'
 
   // Sales / momentum (Operate)
@@ -113,7 +113,9 @@ export function computeGrowthScore(inputs: GrowthScoreInputs): GrowthScoreResult
     const hasReviews = inputs.reviewCount > 0;
     const volume = Math.min(inputs.reviewCount / 20, 1) * 100;
     const rating = hasReviews ? (inputs.avgRating ?? 0) / 5 * 100 : 0;
-    const recency = Math.min(inputs.reviewsLast90d / 5, 1) * 100;
+    // 2 new reviews in the trailing 30 days -> full recency score — the
+    // same per-month rate the old 90-day/5-review threshold implied.
+    const recency = Math.min(inputs.reviewsLast30d / 2, 1) * 100;
     const response = hasReviews ? (inputs.repliedCount / inputs.reviewCount) * 100 : 0;
     reputation = 0.40 * volume + 0.30 * rating + 0.20 * recency + 0.10 * response;
     reputationHasData = hasReviews;

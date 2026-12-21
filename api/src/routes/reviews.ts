@@ -11,6 +11,18 @@ import { z } from 'zod';
 import { audit } from '../lib/auth.js';
 import { HttpError, requireProvisioned } from '../plugins/context.js';
 import { moduleGate } from '../lib/moduleAccess.js';
+import { sendEmail } from '../lib/email.js';
+import { reviewRequestEmail } from '../lib/emailTemplates.js';
+import { logTimeline } from '../lib/timeline.js';
+
+const REVIEW_REQUEST_COOLDOWN_DAYS = 90;
+
+function defaultDraft(firstName: string, businessName: string): { subject: string; message: string } {
+  return {
+    subject: `A quick favor, ${firstName}?`,
+    message: `Hi ${firstName}, thanks for choosing ${businessName}! If you have a minute, we'd really appreciate a quick review — it helps other folks find us.`,
+  };
+}
 
 const REVIEW_FIELDS = `id, source, author_name, rating, body, reviewed_at,
   response_body, response_status, responded_at`;
@@ -90,6 +102,127 @@ export default async function reviewsRoutes(app: FastifyInstance) {
         entityType: 'reviews', entityId: id, ip: req.ip, diff: body,
       });
       return review;
+    });
+  });
+
+  // ---- "Ask for a review" (phase 1) ----------------------------------------
+  // Operates on a party (Operate's entity), not a review row, so this also
+  // needs Operate's own module gate — see lib/moduleAccess.ts's own comment
+  // on carrying more than one gate per route.
+  app.get('/reviews/request-draft/:partyId', { preHandler: moduleGate('operate', false) }, async (req) => {
+    req.requireRole('viewer');
+    const { partyId } = z.object({ partyId: z.string().uuid() }).parse(req.params);
+
+    return req.db(async (q) => {
+      const org = await q.one<{ name: string; settings: Record<string, unknown> | null }>(
+        `SELECT name, settings FROM organizations WHERE id = app.current_org()`,
+      );
+      const reviewUrl = (org?.settings?.google_review_url as string | undefined) ?? null;
+
+      const party = await q.one<{
+        first_name: string | null; display_name: string; last_review_request_at: string | null;
+      }>(
+        `SELECT first_name, display_name, last_review_request_at FROM parties WHERE id = $1 AND deleted_at IS NULL`,
+        [partyId],
+      );
+      if (!party) throw new HttpError(404, 'Customer not found', 'not_found');
+
+      const contacts = await q.one<{ email: string | null; phone: string | null }>(
+        `SELECT
+            (SELECT value FROM party_contacts WHERE party_id = $1 AND channel = 'email' ORDER BY is_primary DESC LIMIT 1) AS email,
+            (SELECT value FROM party_contacts WHERE party_id = $1 AND channel = 'phone' ORDER BY is_primary DESC LIMIT 1) AS phone`,
+        [partyId],
+      );
+
+      let eligible = true;
+      let reason: string | null = null;
+      let nextEligibleAt: string | null = null;
+      if (!reviewUrl) {
+        eligible = false;
+        reason = 'no_review_link';
+      } else if (party.last_review_request_at) {
+        const next = new Date(party.last_review_request_at);
+        next.setDate(next.getDate() + REVIEW_REQUEST_COOLDOWN_DAYS);
+        if (next > new Date()) {
+          eligible = false;
+          reason = 'cooldown';
+          nextEligibleAt = next.toISOString();
+        }
+      }
+
+      const firstName = party.first_name ?? party.display_name;
+      const draft = defaultDraft(firstName, org?.name ?? 'us');
+      return {
+        eligible, reason, nextEligibleAt,
+        reviewUrl, email: contacts?.email ?? null, phone: contacts?.phone ?? null,
+        subject: draft.subject, message: draft.message,
+      };
+    });
+  });
+
+  const reviewRequestInput = z.object({
+    partyId: z.string().uuid(),
+    channel: z.enum(['email', 'sms']),
+    subject: z.string().trim().min(1).max(200).optional(),
+    message: z.string().trim().min(1).max(4000).optional(),
+  });
+
+  app.post('/reviews/request', { preHandler: moduleGate('operate', false) }, async (req) => {
+    req.requireRole('staff');
+    const sess = req.requireAuth();
+    const body = reviewRequestInput.parse(req.body);
+
+    return req.db(async (q) => {
+      const org = await q.one<{ settings: Record<string, unknown> | null }>(
+        `SELECT settings FROM organizations WHERE id = app.current_org()`,
+      );
+      const reviewUrl = (org?.settings?.google_review_url as string | undefined) ?? null;
+      if (!reviewUrl) throw new HttpError(400, 'No Google review link is set up — add one in Settings first.', 'invalid_input');
+
+      const party = await q.one<{ last_review_request_at: string | null }>(
+        `SELECT last_review_request_at FROM parties WHERE id = $1 AND deleted_at IS NULL`,
+        [body.partyId],
+      );
+      if (!party) throw new HttpError(404, 'Customer not found', 'not_found');
+      if (party.last_review_request_at) {
+        const next = new Date(party.last_review_request_at);
+        next.setDate(next.getDate() + REVIEW_REQUEST_COOLDOWN_DAYS);
+        if (next > new Date()) {
+          throw new HttpError(409, `Already asked this customer — next eligible ${next.toLocaleDateString()}.`, 'cooldown');
+        }
+      }
+
+      if (body.channel === 'email') {
+        if (!body.subject || !body.message) {
+          throw new HttpError(400, 'Subject and message are required to send an email.', 'invalid_input');
+        }
+        const contact = await q.one<{ email: string | null }>(
+          `SELECT value AS email FROM party_contacts WHERE party_id = $1 AND channel = 'email' ORDER BY is_primary DESC LIMIT 1`,
+          [body.partyId],
+        );
+        if (!contact?.email) throw new HttpError(400, 'This customer has no email on file.', 'invalid_input');
+
+        const { subject, html, text } = reviewRequestEmail({ reviewUrl, subject: body.subject, message: body.message });
+        await sendEmail(q, { to: contact.email, subject, html, text, template: 'review_request', orgId: req.ctx.orgId });
+      } else {
+        const contact = await q.one<{ phone: string | null }>(
+          `SELECT value AS phone FROM party_contacts WHERE party_id = $1 AND channel = 'phone' ORDER BY is_primary DESC LIMIT 1`,
+          [body.partyId],
+        );
+        if (!contact?.phone) throw new HttpError(400, 'This customer has no phone number on file.', 'invalid_input');
+        // The platform sends nothing here — same posture as the lead
+        // sms: flow (routes/operate.ts's sms-draft-opened): the owner's own
+        // phone already opened its Messages app before this call lands,
+        // this just records that it happened.
+      }
+
+      await q.exec(`UPDATE parties SET last_review_request_at = now() WHERE id = $1`, [body.partyId]);
+      await logTimeline(q, {
+        orgId: req.ctx.orgId, partyId: body.partyId, module: 'reviews', eventType: 'review.requested',
+        title: body.channel === 'email' ? 'Asked for a review by email' : 'Asked for a review by text',
+        actorUserId: sess.user_id, actorLabel: sess.full_name,
+      });
+      return { ok: true };
     });
   });
 }

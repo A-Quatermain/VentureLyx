@@ -207,6 +207,40 @@ function leadResponseActions(leadResponse: SummaryResponse['leadResponse']): Act
   return actions;
 }
 
+// Reviews phase 1's two Next Best Actions, same "built client-side from
+// raw numbers" pattern as leadResponseActions above — reputation.replied
+// and reviewOps.completedJobsNoRequest are the only raw inputs needed;
+// "N reviews without a reply" is review_count - replied, not a third
+// number from the API.
+function reviewActions(
+  reputation: SummaryResponse['reputation'], reviewOps: SummaryResponse['reviewOps'],
+): Action[] {
+  const actions: Action[] = [];
+  if (reviewOps.completedJobsNoRequest > 0) {
+    const n = reviewOps.completedJobsNoRequest;
+    actions.push({
+      kind: 'lead_response',
+      id: 'review_request',
+      title: `${n} completed job${n === 1 ? '' : 's'} with no review request — ask now`,
+      detail: 'A finished job is the best moment to ask — open the customer and send the request.',
+      module: 'operate/jobs',
+      priority: 'medium',
+    });
+  }
+  const unreplied = reputation.review_count - reputation.replied;
+  if (unreplied > 0) {
+    actions.push({
+      kind: 'lead_response',
+      id: 'review_reply',
+      title: `${unreplied} review${unreplied === 1 ? '' : 's'} without a reply`,
+      detail: 'Draft an AI reply and post it yourself — takes under a minute.',
+      module: 'reviews',
+      priority: 'medium',
+    });
+  }
+  return actions;
+}
+
 const INSIGHT_LABEL: Record<InsightMetric, string> = {
   revenue: 'Revenue', leads: 'New Leads', customers: 'Customers', jobs: 'Jobs',
   expenses: 'Expenses', reviews: 'Reviews', seo: 'SEO Score', growth_score: 'Growth Score',
@@ -237,7 +271,14 @@ export default function CommandCenter() {
 
   const orgName = me?.organizations?.find((o) => o.id === me.currentOrgId)?.name ?? 'Your Business';
   const customers = (leads ?? []).filter((l) => l.lifecycle === 'customer').length;
-  const actions = [...leadResponseActions(summary.leadResponse), ...toActions(summary.opportunities, signals ?? [])]
+  // Same "absent key means disabled" rule the tiles below use — an org
+  // without Reviews on shouldn't see review-shaped Next Best Actions.
+  const reviewsOn = summary.org.modules?.reviews === true;
+  const actions = [
+    ...leadResponseActions(summary.leadResponse),
+    ...(reviewsOn ? reviewActions(summary.reputation, summary.reviewOps) : []),
+    ...toActions(summary.opportunities, signals ?? []),
+  ]
     .sort((a, b) => RANK_ORDER[a.priority] - RANK_ORDER[b.priority])
     .slice(0, 3);
 

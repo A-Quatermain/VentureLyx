@@ -17,6 +17,7 @@ import { hashIntakeKey } from './operateIntake.js';
 import { DEFAULT_AUTO_REPLY_TEMPLATE } from '../lib/leadAutoReply.js';
 import { testZeroBounceKey } from '../lib/emailVerifyProviderKey.js';
 import { testMetaIntegration } from '../lib/metaCapi.js';
+import { normalizeGoogleReviewLink } from '../lib/reviewLink.js';
 
 const businessProfileInput = z.object({
   name: z.string().trim().min(1).max(200),
@@ -311,6 +312,47 @@ export default async function settingsRoutes(app: FastifyInstance) {
         orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.leads.update', ip: req.ip, diff: body,
       });
       return { ok: true };
+    });
+  });
+
+  // ---- Reviews: Google review link (phase 1 — see docs/help/modules/
+  // get-more-google-reviews.md) ------------------------------------------
+  app.get('/settings/reviews', { preHandler: moduleGate('reviews', false) }, async (req) => {
+    req.requireRole('admin');
+    return req.db(async (q) => {
+      const row = await q.one<{ settings: Record<string, unknown> | null }>(
+        `SELECT settings FROM organizations WHERE id = app.current_org()`,
+      );
+      return { googleReviewUrl: (row?.settings?.google_review_url as string | undefined) ?? null };
+    });
+  });
+
+  const reviewSettingsInput = z.object({ googleReviewLink: z.string().trim().max(500).nullable() });
+
+  app.put('/settings/reviews', { preHandler: moduleGate('reviews', false) }, async (req) => {
+    req.requireRole('admin');
+    const sess = req.requireAuth();
+    const { googleReviewLink } = reviewSettingsInput.parse(req.body);
+
+    // Clearing it (an org "may have none", per the brief) is always
+    // allowed; a non-empty value must normalize to a real Google link.
+    let url: string | null = null;
+    if (googleReviewLink && googleReviewLink.trim()) {
+      const result = normalizeGoogleReviewLink(googleReviewLink);
+      if (!result.ok) throw new HttpError(400, result.error, 'invalid_input');
+      url = result.url;
+    }
+
+    return req.db(async (q) => {
+      const current = await q.one<{ settings: Record<string, unknown> | null }>(
+        `SELECT settings FROM organizations WHERE id = app.current_org()`,
+      );
+      const merged = { ...(current?.settings ?? {}), google_review_url: url };
+      await q.exec(`UPDATE organizations SET settings = $1 WHERE id = app.current_org()`, [JSON.stringify(merged)]);
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.reviews.update', ip: req.ip, diff: { googleReviewUrl: url },
+      });
+      return { googleReviewUrl: url };
     });
   });
 

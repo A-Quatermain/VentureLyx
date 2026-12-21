@@ -718,9 +718,9 @@ async function buildMetricExplanationPrompt(
     q.one<{ connected: boolean }>(
       `SELECT EXISTS (SELECT 1 FROM integrations WHERE provider = 'gbp' AND status = 'connected') AS connected`,
     ),
-    q.one<{ avg_rating: string | null; review_count: number; recent_90d: number; replied: number }>(
+    q.one<{ avg_rating: string | null; review_count: number; recent_30d: number; replied: number }>(
       `SELECT avg(rating)::numeric(3,1)::text AS avg_rating, count(*)::int AS review_count,
-              count(*) FILTER (WHERE reviewed_at >= now() - interval '90 days')::int AS recent_90d,
+              count(*) FILTER (WHERE reviewed_at >= now() - interval '30 days')::int AS recent_30d,
               count(*) FILTER (WHERE response_status = 'published')::int AS replied
          FROM reviews`,
     ),
@@ -768,7 +768,7 @@ async function buildMetricExplanationPrompt(
     gbpConnected: gbp?.connected ?? false,
     reviewCount: reputation?.review_count ?? 0,
     avgRating: reputation?.avg_rating != null ? Number(reputation.avg_rating) : null,
-    reviewsLast90d: reputation?.recent_90d ?? 0,
+    reviewsLast30d: reputation?.recent_30d ?? 0,
     repliedCount: reputation?.replied ?? 0,
     thisMonthRevenue: Number(money?.collected ?? 0),
     lastMonthRevenue: Number(money?.last_month ?? 0),
@@ -790,7 +790,7 @@ async function buildMetricExplanationPrompt(
     `Supporting numbers — SEO health: ${seo?.health ?? 'no scan yet'}; keyword coverage: ` +
     `${marketTargets?.in_top20 ?? 0}/${marketTargets?.total ?? 0} in top 20; Google Business connected: ` +
     `${gbp?.connected ? 'yes' : 'no'}; reviews: ${reputation?.review_count ?? 0} total ` +
-    `(avg ${reputation?.avg_rating ?? 'n/a'}, ${reputation?.recent_90d ?? 0} in last 90 days, ` +
+    `(avg ${reputation?.avg_rating ?? 'n/a'}, ${reputation?.recent_30d ?? 0} in last 30 days, ` +
     `${reputation?.replied ?? 0} replied to); revenue this month: $${money?.collected ?? 0} ` +
     `(last month: $${money?.last_month ?? 0}); new leads in 30 days: ${salesSignals?.new_leads_30d ?? 0}; ` +
     `deals won: ${salesSignals?.deals_won ?? 0} of ${salesSignals?.deals_total ?? 0}; ` +

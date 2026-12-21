@@ -132,8 +132,8 @@ export default async function dataRoutes(app: FastifyInstance) {
 
     return req.db(async (q) => {
       const [
-        org, money, opportunities, seo, leads, leadResponseStats, work, pipeline, reputation, expenses,
-        pipelineFunnel, marketTargets, gbp, salesSignals,
+        org, money, opportunities, seo, leads, leadResponseStats, work, pipeline, reputation,
+        completedJobsNoRequest, expenses, pipelineFunnel, marketTargets, gbp, salesSignals,
       ] = await Promise.all([
         q.one<{ name: string; vertical: string | null; modules: Record<string, boolean> | null }>(
           `SELECT name, vertical, modules FROM organizations WHERE id = app.current_org()`,
@@ -226,13 +226,28 @@ export default async function dataRoutes(app: FastifyInstance) {
         ),
 
         // avg_rating/review_count feed the Reviews tile exactly as before;
-        // recent_90d and replied are additive, read only by the Growth
-        // Score's Reputation sub-score below.
-        q.one<{ avg_rating: string | null; review_count: number; recent_90d: number; replied: number }>(
+        // recent_30d and replied are additive — recent_30d also feeds the
+        // Growth Score's Reputation sub-score below, replied feeds both
+        // that and the "N reviews without a reply" Next Best Action
+        // (review_count - replied, computed client-side).
+        q.one<{ avg_rating: string | null; review_count: number; recent_30d: number; replied: number }>(
           `SELECT avg(rating)::numeric(3,1)::text AS avg_rating, count(*)::int AS review_count,
-                  count(*) FILTER (WHERE reviewed_at >= now() - interval '90 days')::int AS recent_90d,
+                  count(*) FILTER (WHERE reviewed_at >= now() - interval '30 days')::int AS recent_30d,
                   count(*) FILTER (WHERE response_status = 'published')::int AS replied
              FROM reviews`,
+        ),
+
+        // "N completed jobs with no review request" NBA — a completed job
+        // (work_order) whose customer has never once been asked (
+        // parties.last_review_request_at IS NULL, 059_review_request_
+        // tracking.sql). Counts jobs, not customers: two completed jobs for
+        // the same never-asked customer are two real missed chances to ask,
+        // not one.
+        q.one<{ count: number }>(
+          `SELECT count(*)::int AS count
+             FROM work_orders wo
+             JOIN parties p ON p.id = wo.party_id
+            WHERE wo.status = 'complete' AND p.last_review_request_at IS NULL`,
         ),
 
         q.one<{ this_month: string }>(
@@ -317,7 +332,7 @@ export default async function dataRoutes(app: FastifyInstance) {
         gbpConnected: gbp?.connected ?? false,
         reviewCount: reputation?.review_count ?? 0,
         avgRating: reputation?.avg_rating != null ? Number(reputation.avg_rating) : null,
-        reviewsLast90d: reputation?.recent_90d ?? 0,
+        reviewsLast30d: reputation?.recent_30d ?? 0,
         repliedCount: reputation?.replied ?? 0,
         thisMonthRevenue: Number(money?.collected ?? 0),
         lastMonthRevenue: Number(money?.last_month ?? 0),
@@ -352,6 +367,10 @@ export default async function dataRoutes(app: FastifyInstance) {
           medianMinutes: leadResponseStats?.median_minutes != null ? Number(leadResponseStats.median_minutes) : null,
           leadsWaitingOver15m: leadResponseStats?.waiting_over_15m ?? 0,
         },
+        // "Ask for a review" Next Best Actions, built client-side like
+        // leadResponse's own two — reviews.unreplied is review_count -
+        // replied, computed in the UI rather than a third raw number here.
+        reviewOps: { completedJobsNoRequest: completedJobsNoRequest?.count ?? 0 },
       };
     });
   });

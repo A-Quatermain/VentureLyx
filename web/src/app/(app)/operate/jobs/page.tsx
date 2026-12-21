@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { PageHeader } from '@/components/Primitives';
 import { JobDrawer } from '@/components/JobDrawer';
+import { AskForReviewDrawer } from '@/components/AskForReviewDrawer';
 
 const TABS: Array<{ key: WorkOrderStatus | 'all'; label: string }> = [
   { key: 'all', label: 'All' },
@@ -49,6 +50,7 @@ export default function JobsPage() {
   const canEdit = atLeast(role, 'staff');
   const [tab, setTab] = useState<WorkOrderStatus | 'all'>('all');
   const [adding, setAdding] = useState(false);
+  const [askReview, setAskReview] = useState<{ partyId: string; partyName: string } | null>(null);
   const key = `/operate/jobs${tab !== 'all' ? `?status=${tab}` : ''}`;
   const { data: jobs, isLoading } = useApi<WorkOrderListItem[]>(key);
 
@@ -58,6 +60,11 @@ export default function JobsPage() {
     try {
       await apiFetch(`/operate/jobs/${job.id}/status`, { method: 'POST', body: JSON.stringify({ status: next }) });
       await mutate((k: string) => typeof k === 'string' && k.startsWith('/operate/jobs'), undefined, { revalidate: true });
+      // "...or a job is completed... show 'Ask for a review'" — the drawer
+      // itself handles "no link configured" / "already asked" states.
+      if (next === 'complete') {
+        setAskReview({ partyId: job.party_id, partyName: job.party_name });
+      }
     } catch (err) {
       alert(err instanceof ApiError ? err.message : 'Could not update this job.');
     }
@@ -156,6 +163,14 @@ export default function JobsPage() {
       )}
 
       <JobDrawer open={adding} onOpenChange={setAdding} />
+      {askReview && (
+        <AskForReviewDrawer
+          open
+          onOpenChange={(next) => !next && setAskReview(null)}
+          partyId={askReview.partyId}
+          partyName={askReview.partyName}
+        />
+      )}
     </div>
   );
 }

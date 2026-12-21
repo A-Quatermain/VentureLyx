@@ -9,7 +9,9 @@ summary: Log customer reviews by hand, see your rating at a glance, and draft re
 # Reviews
 
 Reviews gives you one place to keep track of what customers are saying and
-to draft replies — without needing to connect any outside account.
+to draft replies — without needing to connect any outside account. For
+asking customers for a review in the first place, see
+[Get more Google reviews](/help/modules/get-more-google-reviews).
 
 ## What it does
 

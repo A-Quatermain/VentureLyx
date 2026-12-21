@@ -7,7 +7,7 @@ import { mutate } from 'swr';
 import {
   CaretLeft, Phone, EnvelopeSimple, Globe, ChatCircle, MapPin, Tag, Note,
   PencilSimple, Trash, ClockCounterClockwise, Megaphone, Briefcase, FileText, Receipt, Sparkle,
-  CalendarPlus, NotePencil, ChatCircleDots,
+  CalendarPlus, NotePencil, ChatCircleDots, Star,
 } from '@phosphor-icons/react';
 import { useApi, useRole, atLeast } from '@/lib/useApi';
 import { apiFetch, ApiError } from '@/lib/api';
@@ -20,6 +20,7 @@ import { CustomerDrawer } from '@/components/CustomerDrawer';
 import { JobDrawer } from '@/components/JobDrawer';
 import { InvoiceDrawer } from '@/components/InvoiceDrawer';
 import { ActivityDrawer } from '@/components/ActivityDrawer';
+import { AskForReviewDrawer } from '@/components/AskForReviewDrawer';
 import { AIStreamPanel } from '@/components/AIStreamPanel';
 import { toneSoft, type Tone } from '@/components/ui/tone';
 import type { Lifecycle as LifecycleT } from '@/lib/types';
@@ -82,6 +83,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
   }
 
   const [editing, setEditing] = useState(false);
+  const [askingReview, setAskingReview] = useState(false);
   const [addingJob, setAddingJob] = useState(false);
   const [addingInvoice, setAddingInvoice] = useState(false);
   const [loggingActivity, setLoggingActivity] = useState(false);
@@ -168,6 +170,11 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
             >
               <ChatCircleDots size={14} weight="bold" /> Text this lead
             </a>
+          )}
+          {canEdit && party.is_customer && (
+            <Button variant="ghost" onClick={() => setAskingReview(true)}>
+              <Star size={14} weight="bold" className="mr-1.5 inline" /> Ask for a review
+            </Button>
           )}
           {canEdit && (
             <Button variant="ghost" onClick={() => setLoggingActivity(true)}>
@@ -377,6 +384,12 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
       <JobDrawer open={addingJob} onOpenChange={setAddingJob} partyId={id} />
       <InvoiceDrawer open={addingInvoice} onOpenChange={setAddingInvoice} partyId={id} />
       <ActivityDrawer open={loggingActivity} onOpenChange={setLoggingActivity} partyId={id} />
+      <AskForReviewDrawer
+        open={askingReview}
+        onOpenChange={setAskingReview}
+        partyId={id}
+        partyName={party.first_name ?? party.display_name}
+      />
     </div>
   );
 }

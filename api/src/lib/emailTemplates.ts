@@ -193,6 +193,26 @@ export function leadAutoReplyEmail(subject: string, body: string): RenderedEmail
   };
 }
 
+// "Ask for a review" (reviews phase 1). `message` is the owner's own,
+// possibly-edited draft text (customer/business name already substituted
+// in by the caller) — escaped like leadAutoReplyEmail's own body, for the
+// same reason: not an XSS boundary, just so a literal "<" survives as
+// text. The review link itself is never part of that editable text,
+// always appended as its own button, so an edit can't accidentally drop it.
+export function reviewRequestEmail(input: {
+  reviewUrl: string; subject: string; message: string;
+}): RenderedEmail {
+  const message = escapeHtml(input.message).replace(/\n/g, '<br>');
+  return {
+    subject: input.subject,
+    html: layout(`
+      <p>${message}</p>
+      ${button('Leave a review', input.reviewUrl)}
+    `),
+    text: `${input.message}\n\nLeave a review: ${input.reviewUrl}`,
+  };
+}
+
 export function waitlistConfirmationEmail(businessName: string | null): RenderedEmail {
   return {
     subject: "You're on the Venturelyx waitlist",

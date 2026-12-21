@@ -145,7 +145,7 @@ export interface SummaryResponse {
   leads: { new_leads: number; stale: number };
   work: { today_total: number; today_done: number; week: number };
   pipeline: { pipeline_value: string; open_deals: number };
-  reputation: { avg_rating: string | null; review_count: number };
+  reputation: { avg_rating: string | null; review_count: number; recent_30d: number; replied: number };
   expenses: { this_month: string };
   pipelineFunnel: PipelineFunnelStage[];
   growthScore: GrowthScoreBreakdown;
@@ -153,6 +153,9 @@ export interface SummaryResponse {
   // Command Center are built from these two numbers client-side, not a
   // fixed string from the API, so they can carry a live link.
   leadResponse: { medianMinutes: number | null; leadsWaitingOver15m: number };
+  // "Ask for a review" Next Best Action — same client-side-built-string
+  // pattern as leadResponse above.
+  reviewOps: { completedJobsNoRequest: number };
 }
 
 export interface RevenueTrendPoint {
@@ -1380,6 +1383,22 @@ export interface MetaCapiIntegration {
   last_tested_at: string | null;
   last_error: string | null;
   created_at: string;
+}
+
+export interface ReviewSettings {
+  googleReviewUrl: string | null;
+}
+
+// GET /reviews/request-draft/:partyId — "Ask for a review" (reviews phase 1).
+export interface ReviewRequestDraft {
+  eligible: boolean;
+  reason: 'no_review_link' | 'cooldown' | null;
+  nextEligibleAt: string | null;
+  reviewUrl: string | null;
+  email: string | null;
+  phone: string | null;
+  subject: string;
+  message: string;
 }
 
 // ---- Team (members / invites) ---------------------------------------------

@@ -11,6 +11,7 @@ import { formatMoney } from '@/lib/format';
 import { Card } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { PageHeader } from '@/components/Primitives';
+import { AskForReviewDrawer } from '@/components/AskForReviewDrawer';
 
 const PIPELINE_KEY = '/operate/pipeline';
 
@@ -18,11 +19,13 @@ export default function PipelinePage() {
   const { data, isLoading } = useApi<PipelineBoard>(PIPELINE_KEY);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [askReview, setAskReview] = useState<{ partyId: string; partyName: string } | null>(null);
 
   async function moveDeal(dealId: string, stage: string) {
     if (!data) return;
     const deal = data.deals.find((d) => d.id === dealId);
     if (!deal || deal.stage === stage) return;
+    const stageDef = data.pipeline.stages.find((s) => s.key === stage);
 
     // Optimistic: the board should feel instant, not wait on a round trip
     // for something as simple as a column change.
@@ -38,6 +41,12 @@ export default function PipelinePage() {
         body: JSON.stringify({ stage }),
       });
       await mutate(PIPELINE_KEY);
+      // "when a deal is marked Won... show 'Ask for a review'" — the
+      // drawer itself handles "no link configured yet" / "already asked"
+      // as its own states, so this fires unconditionally on a Won move.
+      if (stageDef?.is_won) {
+        setAskReview({ partyId: deal.party_id, partyName: deal.party_name });
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not move this deal.');
       await mutate(PIPELINE_KEY); // revert to server truth
@@ -117,6 +126,15 @@ export default function PipelinePage() {
           );
         })}
       </div>
+
+      {askReview && (
+        <AskForReviewDrawer
+          open
+          onOpenChange={(next) => !next && setAskReview(null)}
+          partyId={askReview.partyId}
+          partyName={askReview.partyName}
+        />
+      )}
     </div>
   );
 }

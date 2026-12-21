@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { mutate } from 'swr';
-import { Cpu, Key, ChartBar, CaretDown, MapPin, MagnifyingGlass, TrendUp, UploadSimple, ArrowRight, UsersThree, ShieldCheck } from '@phosphor-icons/react';
+import { Cpu, Key, ChartBar, CaretDown, MapPin, MagnifyingGlass, TrendUp, UploadSimple, ArrowRight, UsersThree, ShieldCheck, Star } from '@phosphor-icons/react';
 import { useApi, useRole, atLeast } from '@/lib/useApi';
 import { apiFetch, ApiError } from '@/lib/api';
 import { API_BASE } from '@/lib/config';
@@ -11,7 +11,7 @@ import type {
   OrgProfile, AISettingsResponse, AIProviderPreference, AIFeature, AIModelOverride, AIProvider,
   ServiceArea, GscStatus, GrowSenderProfile, BillingStatus, GrowAlternateChannelSettings, GrowMailbox,
   OperateIntakeKey, OperateIntakeKeyCreated, LeadSourceSettings, LeadSourceProviderKey, LeadResponseSettings,
-  EmailVerifyProviderKey, MetaCapiIntegration,
+  EmailVerifyProviderKey, MetaCapiIntegration, ReviewSettings,
 } from '@/lib/types';
 import type { MeResponse } from '@/lib/types';
 import { PageHeader } from '@/components/Primitives';
@@ -70,6 +70,7 @@ export default function SettingsPage() {
         <ZeroBounceProviderKeyCard />
         <OperateIntakeKeysCard canEdit={canEdit} />
         <LeadResponseSettingsCard canEdit={canEdit} orgName={org?.name ?? 'your business'} />
+        <ReviewsSettingsCard canEdit={canEdit} />
         <GscCard canEdit={canEdit} />
         <MetaCapiCard canEdit={canEdit} />
         <AICard canEdit={canEdit} />
@@ -1377,6 +1378,74 @@ function LeadResponseSettingsCard({ canEdit, orgName }: { canEdit: boolean; orgN
           )}
           {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
         </fieldset>
+      )}
+    </Card>
+  );
+}
+
+const REVIEWS_SETTINGS_KEY = '/settings/reviews';
+
+function ReviewsSettingsCard({ canEdit }: { canEdit: boolean }) {
+  const { data, isLoading } = useApi<ReviewSettings>(REVIEWS_SETTINGS_KEY);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (data) setDraft(data.googleReviewUrl ?? '');
+  }, [data]);
+
+  if (!canEdit) return null;
+
+  async function onSave() {
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      await apiFetch(REVIEWS_SETTINGS_KEY, {
+        method: 'PUT',
+        body: JSON.stringify({ googleReviewLink: draft.trim() || null }),
+      });
+      setSaved(true);
+      await mutate(REVIEWS_SETTINGS_KEY);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not save this link.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center gap-2">
+        <Star size={18} className="text-primary" />
+        <p className="font-display text-lg font-bold tracking-tight">Reviews</p>
+      </div>
+      <p className="mb-4 text-xs text-muted-foreground">
+        Paste the &ldquo;Ask for reviews&rdquo; share link from your Google Business Profile, or just the Place
+        ID — this is the link customers are sent when you ask them for a review. Leave it blank if you don&rsquo;t
+        have one yet.
+      </p>
+
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          <label className="mb-1 block text-xs font-medium text-muted-foreground">Google review link or Place ID</label>
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="https://g.page/r/.../review"
+            className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+          />
+          <div className="mt-3 flex items-center gap-2">
+            <Button onClick={onSave} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+            {saved && <span className="text-xs text-success">Saved.</span>}
+            {error && <span className="text-xs text-destructive">{error}</span>}
+          </div>
+        </>
       )}
     </Card>
   );
