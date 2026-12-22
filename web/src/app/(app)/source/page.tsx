@@ -384,9 +384,20 @@ const STATUS_LABEL: Record<LeadSourceEnrichmentStatus, string> = {
   new: 'New', enriching: 'Enriching', enriched: 'Enriched', skipped: 'Skipped',
 };
 
+type LeadSourceKey = 'fl_sunbiz_cor' | 'fl_sunbiz_fic' | 'co_opendata' | 'ny_opendata' | 'ct_opendata' | 'pa_opendata';
+const SOURCE_LABEL: Record<LeadSourceKey, string> = {
+  fl_sunbiz_cor: 'FL — Corporate filings',
+  fl_sunbiz_fic: 'FL — Fictitious names',
+  co_opendata: 'Colorado',
+  ny_opendata: 'New York',
+  ct_opendata: 'Connecticut',
+  pa_opendata: 'Pennsylvania',
+};
+const SOURCE_FILTER_KEYS: Array<'all' | LeadSourceKey> = ['all', ...(Object.keys(SOURCE_LABEL) as LeadSourceKey[])];
+
 function LeadSourceTab() {
   const [status, setStatus] = useState<'all' | LeadSourceEnrichmentStatus>('all');
-  const [source, setSource] = useState<'all' | 'fl_sunbiz_cor' | 'fl_sunbiz_fic'>('all');
+  const [source, setSource] = useState<'all' | LeadSourceKey>('all');
   const [page, setPage] = useState(1);
   const key = LEADS_KEY(status, source, page);
   const { data, isLoading, error } = useApi<LeadSourceLeadsPage>(key);
@@ -400,7 +411,7 @@ function LeadSourceTab() {
     setStatus(s);
     setPage(1); // a filter change invalidates the current page position
   }
-  function changeSource(s: 'all' | 'fl_sunbiz_cor' | 'fl_sunbiz_fic') {
+  function changeSource(s: 'all' | LeadSourceKey) {
     setSource(s);
     setPage(1);
   }
@@ -422,7 +433,7 @@ function LeadSourceTab() {
           <UsersThree size={18} className="text-primary" />
           <div>
             <p className="font-display text-lg font-bold tracking-tight">LeadSource</p>
-            <p className="text-xs text-muted-foreground">New Florida business filings, matched to your configured counties.</p>
+            <p className="text-xs text-muted-foreground">New business filings in your configured states, matched to your counties or cities.</p>
           </div>
         </div>
         {canExport && (
@@ -445,13 +456,13 @@ function LeadSourceTab() {
             {s === 'all' ? 'All statuses' : STATUS_LABEL[s]}
           </button>
         ))}
-        {(['all', 'fl_sunbiz_cor', 'fl_sunbiz_fic'] as const).map((s) => (
+        {SOURCE_FILTER_KEYS.map((s) => (
           <button
             key={s}
             onClick={() => changeSource(s)}
             className={`rounded-full px-3 py-1.5 text-xs font-medium ${source === s ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-muted/70'}`}
           >
-            {s === 'all' ? 'All sources' : s === 'fl_sunbiz_cor' ? 'Corporate filings' : 'Fictitious names'}
+            {s === 'all' ? 'All sources' : SOURCE_LABEL[s]}
           </button>
         ))}
       </div>

@@ -85,8 +85,9 @@ export default function WhatIsVenturelyxPage() {
           <p className="mt-4 leading-relaxed text-muted-foreground">
             Venturelyx is headquartered in {BASED_IN} and serves service businesses across the United
             States — the platform isn't limited to one state. LeadSource, the module that finds
-            newly-registered businesses to prospect, currently covers Florida filings only; every other
-            module works for any local service business, wherever it operates.
+            newly-registered businesses to prospect, covers a growing list of states (see the LeadSource
+            feature page for exactly which ones are live today); every other module works for any local
+            service business, wherever it operates.
           </p>
         </section>
 

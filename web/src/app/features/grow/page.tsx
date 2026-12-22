@@ -21,7 +21,7 @@ const FEATURES = [
   { title: 'Mailbox warmup', copy: 'Every new mailbox starts on a rising daily send limit instead of jumping to full volume on day one.' },
   { title: 'Real-time email verification', copy: 'Every contact is checked against a live verification service and your suppression list before anything sends.' },
   { title: 'A circuit breaker that protects your domain', copy: 'If hard-bounce or spam-complaint rates cross a safety threshold, a campaign halts automatically until you review and resume it.' },
-  { title: 'LeadSource built in', copy: 'Find brand-new Florida business filings and add them straight into a campaign — see the LeadSource feature page for details.' },
+  { title: 'LeadSource built in', copy: 'Find brand-new business filings in any covered state and add them straight into a campaign — see the LeadSource feature page for details.' },
   { title: 'Client-facing reports', copy: 'A plain-language summary of every campaign: sends, bounces, pace, replies, unsubscribes, and exactly why it’s slow if it is.' },
 ];
 

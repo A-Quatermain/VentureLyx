@@ -1,36 +1,27 @@
 """
 Venturelyx :: LeadSource daily ingest.
 
-One run = one corporate file (+ the fictitious-name file, downloaded and
-upserted into the raw table unconditionally so it's already there the
-day an org later turns "include DBA" on — but only fanned out to an
-org's own leadsource_leads when that org's settings actually ask for it).
+Loops over the SOURCES registry (sources.py) rather than calling Sunbiz
+directly — Florida's corporate + fictitious-name files are its first two
+conforming sources today. The fictitious-name file is still downloaded
+and upserted into the raw table unconditionally (so it's already there
+the day an org later turns "include DBA" on), but only fanned out to an
+org's own leadsource_leads when that org's settings actually ask for it
+— each source's own matches() decides that per-org gate now, instead of
+ingest.py special-casing Sunbiz's field names directly.
 
-Filters, per org settings:
-  - status: hardcoded 'A' (active) — not a per-org setting, the design
-    brief fixed this.
-  - filing_type: org's configured list, checked against the corporate
-    record's own filing_type.
-  - file_date within file_date_window_days of the file's own date (not
-    today — a daily file can contain records filed days earlier, per
-    Phase 1's own finding).
-  - county: the corporate file has no County field (only the fictitious
-    name file does) — matched via zips.py's zip->county table instead.
-    The fictitious name file's literal county field is used directly for
-    DBA records, with 'MULTIPLE' always matching (it means the filing
-    legitimately touches more than one county, which could include a
-    wanted one).
+The early-exit when the day's main FL file hasn't posted yet (weekend/
+holiday) is kept Sunbiz-specific on purpose — see sources.py's header.
 """
 from __future__ import annotations
 
 import json
 import logging
-from datetime import date
+from datetime import date, timedelta
 
 import db
-import parser
 import sunbiz
-import zips
+from sources import SOURCES
 
 log = logging.getLogger("vx.leadsource.ingest")
 
@@ -53,37 +44,30 @@ def upsert_raw(raw_conn, source: str, records: list[dict], key_field: str) -> in
     return n
 
 
-def cor_matches(rec: dict, settings: dict, file_date_ref: date) -> bool:
-    if rec.get("status") != "A":
-        return False
-    if rec.get("filing_type") not in settings["filing_types"]:
-        return False
-    fd = parser.parse_file_date(rec.get("file_date", ""))
-    if fd is None or (file_date_ref - fd).days > settings["file_date_window_days"]:
-        return False
-    return zips.zip_matches_counties(rec.get("zip", ""), settings["counties"])
-
-
-def fic_matches(rec: dict, settings: dict) -> bool:
-    county = (rec.get("county") or "").upper()
-    if county == "MULTIPLE":
-        return True
-    return county in {c.upper() for c in settings["counties"]}
-
-
-def get_enabled_orgs(conn) -> list[dict]:
+def get_enabled_org_states(conn) -> list[dict]:
+    """One row per (org, state) an org has actually configured — an org
+    with LeadSource on but no leadsource_state_settings row at all (never
+    migrated, never touched settings) still gets its historical FL
+    default, same as get_enabled_orgs used to for every org unconditionally
+    before per-state settings existed (064_leadsource_multi_state_settings.sql
+    backfills this for every org that had it implicitly; this LEFT JOIN
+    covers one enabled after that migration ran, before it)."""
     with db.staff_tx(conn) as cur:
         cur.execute(
-            """SELECT o.id, o.name,
+            """SELECT o.id AS org_id, o.name AS org_name, s.state,
                       COALESCE(s.counties, ARRAY['BROWARD','PALM BEACH']) AS counties,
+                      COALESCE(s.cities, '{}') AS cities,
                       COALESCE(s.filing_types, ARRAY['DOMP','FLAL','FORP','FORL']) AS filing_types,
                       COALESCE(s.file_date_window_days, 7) AS file_date_window_days,
                       COALESCE(s.include_dba, false) AS include_dba
                  FROM organizations o
-            LEFT JOIN leadsource_settings s ON s.org_id = o.id
+            LEFT JOIN leadsource_state_settings s ON s.org_id = o.id
                 WHERE o.modules->>'leadsource' = 'true' AND o.deleted_at IS NULL"""
         )
-        return cur.fetchall()
+        rows = cur.fetchall()
+    for row in rows:
+        row["state"] = row["state"] or "FL"
+    return rows
 
 
 def fan_out(conn, org_id: str, source: str, records: list[dict], key_field: str) -> int:
@@ -108,42 +92,55 @@ def run_ingest(conn, raw_conn, target_date: date | None = None) -> dict:
     target_date = target_date or sunbiz.most_recent_workday(date.today())
     log.info("leadsource ingest start, target_date=%s", target_date)
 
-    cor_bytes = sunbiz.download_daily_file(sunbiz.COR_DIR, "c", target_date)
-    if cor_bytes is None:
+    # FL's main corporate file not having posted yet is this worker's one
+    # "nothing to do today" signal (weekend/holiday) — kept Sunbiz-specific,
+    # see sources.py's header. A missing/failed fetch from any OTHER
+    # source (a Socrata API timeout, say) only drops that one source for
+    # the day, below — it never blocks FL or any other state.
+    cor_records = SOURCES["fl_sunbiz_cor"].fetch(target_date)
+    if cor_records is None:
         return {"status": "no_file", "target_date": str(target_date)}
-    cor_records = parser.parse_cor_lines(cor_bytes)
-    cor_upserted = upsert_raw(raw_conn, "fl_sunbiz_cor", cor_records, "corp_number")
 
-    fic_records: list[dict] = []
-    fic_upserted = 0
-    fic_bytes = sunbiz.download_daily_file(sunbiz.FIC_DIR, "f", target_date)
-    if fic_bytes is not None:
-        fic_records = parser.parse_fic_lines(fic_bytes)
-        fic_upserted = upsert_raw(raw_conn, "fl_sunbiz_fic", fic_records, "doc_number")
+    fetched: dict[str, list[dict]] = {"fl_sunbiz_cor": cor_records}
+    upserted: dict[str, int] = {
+        "fl_sunbiz_cor": upsert_raw(raw_conn, "fl_sunbiz_cor", cor_records, SOURCES["fl_sunbiz_cor"].key_field()),
+    }
+    fic_records = SOURCES["fl_sunbiz_fic"].fetch(target_date)
+    fetched["fl_sunbiz_fic"] = fic_records or []
+    upserted["fl_sunbiz_fic"] = (
+        upsert_raw(raw_conn, "fl_sunbiz_fic", fic_records, SOURCES["fl_sunbiz_fic"].key_field())
+        if fic_records else 0
+    )
+
+    # Every other registered source (currently the four Socrata states)
+    # queries by its own default window rather than one literal day — see
+    # sources.py's SocrataSource.fetch, a $where >= date range, not a
+    # single day's named file the way Sunbiz's SFTP model works.
+    for key, source in SOURCES.items():
+        if key in fetched:
+            continue
+        since = target_date - timedelta(days=source.default_window_days)
+        records = source.fetch(since)
+        fetched[key] = records or []
+        upserted[key] = upsert_raw(raw_conn, key, fetched[key], source.key_field()) if fetched[key] else 0
 
     per_org: dict[str, dict] = {}
-    for org in get_enabled_orgs(conn):
-        org_id, settings = str(org["id"]), org
-        matched_cor = [r for r in cor_records if cor_matches(r, settings, target_date)]
-        cor_inserted = fan_out(conn, org_id, "fl_sunbiz_cor", matched_cor, "corp_number")
-
-        fic_inserted = 0
-        matched_fic_count = 0
-        if settings["include_dba"] and fic_records:
-            matched_fic = [r for r in fic_records if fic_matches(r, settings)]
-            matched_fic_count = len(matched_fic)
-            fic_inserted = fan_out(conn, org_id, "fl_sunbiz_fic", matched_fic, "doc_number")
-
-        per_org[org_id] = {
-            "org_name": org["name"],
-            "cor_matched": len(matched_cor), "cor_new_leads": cor_inserted,
-            "fic_matched": matched_fic_count, "fic_new_leads": fic_inserted,
-        }
-        log.info("leadsource org=%s cor_new=%d fic_new=%d", org["name"], cor_inserted, fic_inserted)
+    for row in get_enabled_org_states(conn):
+        org_id, state, settings = str(row["org_id"]), row["state"], row
+        org_result = per_org.setdefault(org_id, {"org_name": row["org_name"]})
+        for key, source in SOURCES.items():
+            if source.state != state:
+                continue
+            records = fetched.get(key, [])
+            matched = [r for r in records if source.matches(r, settings, target_date)]
+            inserted = fan_out(conn, org_id, key, matched, source.key_field())
+            org_result[f"{key}_matched"] = len(matched)
+            org_result[f"{key}_new_leads"] = inserted
+        log.info("leadsource org=%s state=%s result=%s", row["org_name"], state, org_result)
 
     return {
         "status": "ok", "target_date": str(target_date),
-        "cor_total": len(cor_records), "cor_upserted": cor_upserted,
-        "fic_total": len(fic_records), "fic_upserted": fic_upserted,
+        "fetched": {k: len(v) for k, v in fetched.items()},
+        "upserted": upserted,
         "orgs": per_org,
     }

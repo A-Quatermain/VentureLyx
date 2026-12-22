@@ -47,7 +47,16 @@ async function auditAdmin(
 // introduce a second one. Kept here rather than shared with
 // web/src/lib/modules.ts because that file's keys are hyphenated route
 // slugs ('ai-team'), a different, frontend-only concern.
-const MODULE_KEYS = ['build', 'source', 'operate', 'scaleseo', 'grow', 'ai_team', 'reviews', 'leadsource'] as const;
+// leadsource_nationwide_provider: not a module of its own — an add-on
+// flag on top of the leadsource module (LeadSource nationwide-expansion
+// task, item 3/4). Staff grants it per org once that org is paying for
+// the (still-unpicked) nationwide paid provider; it only gates use of
+// the platform-wide key (leadsource_platform_provider_keys,
+// 067_leadsource_nationwide_provider.sql) — an org with its own BYO key
+// doesn't need this flag at all. Outside BILLABLE_MODULES
+// (lib/billingEntitlements.ts) like 'build'/'source' already are, so
+// it's untouched by Stripe/the billing webhook, same as those.
+const MODULE_KEYS = ['build', 'source', 'operate', 'scaleseo', 'grow', 'ai_team', 'reviews', 'leadsource', 'leadsource_nationwide_provider'] as const;
 
 const WAITLIST_STATUSES = ['new', 'contacted', 'converted'] as const;
 
@@ -609,5 +618,57 @@ export default async function adminRoutes(app: FastifyInstance) {
       return sent;
     });
     return result;
+  });
+
+  // LeadSource nationwide-expansion task, item 3/4: staff-managed
+  // platform-wide key for the (still-unpicked) paid multi-state filing
+  // feed — see 067_leadsource_nationwide_provider.sql. Not org data
+  // (no org_id on the table), so withPlatform rather than req.db; per-org
+  // access to it is the existing modules-toggle route above, under the
+  // 'leadsource_nationwide_provider' key added to MODULE_KEYS.
+  app.get('/admin/leadsource/nationwide-provider-key', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+    return withPlatform((q) =>
+      q.one(
+        `SELECT provider, key_last4, status, last_tested_at, last_error, created_at
+           FROM leadsource_platform_provider_keys WHERE revoked_at IS NULL`,
+      ),
+    );
+  });
+
+  app.put('/admin/leadsource/nationwide-provider-key', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+    const { provider, key } = z.object({
+      provider: z.string().trim().min(2).max(60),
+      key: z.string().trim().min(8).max(300),
+    }).parse(req.body);
+
+    const { enc, iv, tag } = encryptSecret(key);
+    const last4 = key.slice(-4);
+
+    return withPlatform(async (q) => {
+      await q.exec(
+        `INSERT INTO leadsource_platform_provider_keys (provider, key_enc, key_iv, key_tag, key_last4, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (provider) WHERE revoked_at IS NULL DO UPDATE SET
+           key_enc = $2, key_iv = $3, key_tag = $4, key_last4 = $5,
+           status = 'untested', last_tested_at = NULL, last_error = NULL, created_by = $6, created_at = now()`,
+        [provider, enc, iv, tag, last4, req.session!.user_id],
+      );
+      await auditAdmin(q, req, 'admin.leadsource.nationwide_key.save', { provider, key_last4: last4 });
+      return { ok: true };
+    });
+  });
+
+  app.delete('/admin/leadsource/nationwide-provider-key', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+    return withPlatform(async (q) => {
+      const row = await q.one<{ id: string }>(
+        `UPDATE leadsource_platform_provider_keys SET revoked_at = now() WHERE revoked_at IS NULL RETURNING id`,
+      );
+      if (!row) throw new HttpError(404, 'No platform key saved yet', 'not_found');
+      await auditAdmin(q, req, 'admin.leadsource.nationwide_key.remove', {});
+      return { ok: true };
+    });
   });
 }

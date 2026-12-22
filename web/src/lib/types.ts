@@ -1253,19 +1253,25 @@ export interface GrowAlternateChannelSettings {
 }
 
 // ---- LeadSource ------------------------------------------------------------
-export interface LeadSourceSettings {
+export interface LeadSourceStateSettings {
+  state: string;
   counties: string[];
+  cities: string[];
   filing_types: string[];
   file_date_window_days: number;
   include_dba: boolean;
   updated_at: string | null;
 }
 
+export interface LeadSourceSettingsResponse {
+  states: LeadSourceStateSettings[];
+}
+
 export type LeadSourceEnrichmentStatus = 'new' | 'enriching' | 'enriched' | 'skipped';
 
 export interface LeadSourceLead {
   id: string;
-  source: 'fl_sunbiz_cor' | 'fl_sunbiz_fic';
+  source: 'fl_sunbiz_cor' | 'fl_sunbiz_fic' | 'co_opendata' | 'ny_opendata' | 'ct_opendata' | 'pa_opendata';
   source_id: string;
   enrichment_status: LeadSourceEnrichmentStatus;
   business_name: string | null;
@@ -1310,7 +1316,7 @@ export interface LeadSourceSavedSearch extends LeadSourceFilters {
 }
 
 export interface LeadSourceSearchResult {
-  source: 'fl_sunbiz_cor' | 'fl_sunbiz_fic';
+  source: 'fl_sunbiz_cor' | 'fl_sunbiz_fic' | 'co_opendata' | 'ny_opendata' | 'ct_opendata' | 'pa_opendata';
   source_id: string;
   business_name: string | null;
   business_type: string | null;
@@ -1344,6 +1350,20 @@ export interface LeadSourceStateSupport {
   org_in_supported_state: boolean;
   org_states: string[];
   catalog: LeadSourceStateCatalogEntry[];
+}
+
+export interface LeadSourceNationwideProviderKey {
+  provider: string;
+  key_last4: string;
+  status: 'untested' | 'ok' | 'invalid' | 'quota_exceeded';
+  last_tested_at: string | null;
+  last_error: string | null;
+  created_at: string;
+}
+
+export interface LeadSourceNationwideProvider {
+  platform_access: boolean;
+  byo_key: LeadSourceNationwideProviderKey | null;
 }
 
 export interface LeadSourceProviderKey {

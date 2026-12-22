@@ -24,6 +24,11 @@ const MODULE_TOGGLES = [
   { key: 'ai_team', label: 'AI Team' },
   { key: 'reviews', label: 'Reviews' },
   { key: 'leadsource', label: 'LeadSource' },
+  // Add-on flag, not a module of its own: gates this org's use of the
+  // platform-wide nationwide-provider key (still no vendor picked — see
+  // 067_leadsource_nationwide_provider.sql). An org with its own BYO key
+  // doesn't need this at all.
+  { key: 'leadsource_nationwide_provider', label: 'LeadSource: nationwide provider (platform key)' },
 ] as const;
 
 function fmt(d: string): string {

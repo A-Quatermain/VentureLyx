@@ -30,7 +30,7 @@ const POINTS = [
   },
   {
     title: 'New businesses in your area, found for you',
-    copy: 'LeadSource finds newly-registered Florida businesses and property managers worth reaching out to — real public filing data, never a guessed contact.',
+    copy: 'LeadSource finds newly-registered businesses and property managers worth reaching out to — real public filing data, never a guessed contact.',
   },
 ];
 

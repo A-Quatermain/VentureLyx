@@ -24,6 +24,13 @@ import { testBraveKey } from '../lib/braveProviderKey.js';
 import { buildDefaultFilters, orgServiceAreaStates } from '../lib/leadSourceDefaults.js';
 import { getStateCatalog, getSupportedStates } from '../lib/leadSourceStateCatalog.js';
 
+// One entry per key in workers/leadsource/sources.py's SOURCES registry —
+// kept in sync by hand (the two run in separate processes/languages, no
+// shared schema to generate this from). Used anywhere this file needs to
+// validate or enumerate a source key, instead of hardcoding the original
+// two Florida-only values in more than one place.
+const SOURCE_KEYS = ['fl_sunbiz_cor', 'fl_sunbiz_fic', 'co_opendata', 'ny_opendata', 'ct_opendata', 'pa_opendata'] as const;
+
 async function requireLeadSourceEnabled(req: FastifyRequest): Promise<void> {
   const row = await req.db((q) =>
     q.one<{ modules: Record<string, boolean> | null }>(`SELECT modules FROM organizations WHERE id = $1`, [req.ctx.orgId]),
@@ -134,11 +141,20 @@ export async function runFilters(q: import('../lib/db.js').Querier, filters: Fil
   }));
 }
 
-const settingsInput = z.object({
-  counties: z.array(z.string().trim().min(1).max(40)).max(20),
-  filing_types: z.array(z.string().trim().min(1).max(10)).max(20),
+// Per-state now (leadsource_state_settings, 064_leadsource_multi_state_settings.sql)
+// — an org can enable any number of states, each with its own region
+// filter. counties is for county-granularity states (FL, NY, PA — a real
+// county field, confirmed per source); cities is for the city-only ones
+// (CO, CT — confirmed to have no county field at all). filing_types/
+// include_dba are FL-Sunbiz-specific (DOMP/FLAL/FORP/FORL codes; the
+// separate fictitious-name file) — harmless, unused defaults for every
+// other state's source.
+const stateSettingsInput = z.object({
+  counties: z.array(z.string().trim().min(1).max(40)).max(80).default([]),
+  cities: z.array(z.string().trim().min(1).max(60)).max(80).default([]),
+  filing_types: z.array(z.string().trim().min(1).max(10)).max(20).default([]),
   file_date_window_days: z.number().int().min(1).max(365),
-  include_dba: z.boolean(),
+  include_dba: z.boolean().default(false),
 });
 
 export default async function leadSourceRoutes(app: FastifyInstance) {
@@ -148,48 +164,80 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
     req.requireRole('viewer');
     await requireLeadSourceEnabled(req);
     return req.db(async (q) => {
-      const row = await q.one(
-        `SELECT counties, filing_types, file_date_window_days, include_dba, updated_at
-           FROM leadsource_settings WHERE org_id = app.current_org()`,
+      const rows = await q.rows(
+        `SELECT state, counties, cities, filing_types, file_date_window_days, include_dba, updated_at
+           FROM leadsource_state_settings WHERE org_id = app.current_org() ORDER BY state`,
       );
-      // Defaults mirror the column defaults in 040_leadsource.sql — an org
-      // that's never saved settings yet still gets a sane starting point
-      // to edit, not a blank form.
-      return row ?? {
-        counties: ['BROWARD', 'PALM BEACH'], filing_types: ['DOMP', 'FLAL', 'FORP', 'FORL'],
-        file_date_window_days: 7, include_dba: false, updated_at: null,
+      // Defaults mirror 040_leadsource.sql's original column defaults —
+      // an org that's never saved settings yet (and predates
+      // 064's backfill, or was granted the module after it ran) still
+      // gets a sane FL starting point to edit, not a blank form.
+      return {
+        states: rows.length > 0 ? rows : [{
+          state: 'FL', counties: ['BROWARD', 'PALM BEACH'], cities: [],
+          filing_types: ['DOMP', 'FLAL', 'FORP', 'FORL'],
+          file_date_window_days: 7, include_dba: false, updated_at: null,
+        }],
       };
     });
   });
 
-  app.patch('/leadsource/settings', async (req) => {
+  app.put('/leadsource/settings/:state', async (req) => {
     req.requireRole('owner');
     const sess = req.requireAuth();
     await requireLeadSourceEnabled(req);
-    const body = settingsInput.parse(req.body);
+    const state = (req.params as { state: string }).state.toUpperCase();
+    if (!/^[A-Z]{2}$/.test(state)) {
+      throw new HttpError(400, 'state must be a 2-letter code', 'invalid_state');
+    }
+    const body = stateSettingsInput.parse(req.body);
 
     return req.db(async (q) => {
+      // Never silently accept a state with no live source behind it —
+      // same "never claim a state that isn't live" rule the public page
+      // and the owner's own state picker follow, enforced here too in
+      // case either is ever bypassed.
+      const supported = await getSupportedStates(q);
+      if (!supported.has(state)) {
+        throw new HttpError(409, `LeadSource isn't live in ${state} yet.`, 'state_not_available');
+      }
       const row = await q.one(
-        `INSERT INTO leadsource_settings (org_id, counties, filing_types, file_date_window_days, include_dba, updated_by)
-         VALUES (app.current_org(), $1, $2, $3, $4, $5)
-         ON CONFLICT (org_id) DO UPDATE SET
-           counties = EXCLUDED.counties, filing_types = EXCLUDED.filing_types,
+        `INSERT INTO leadsource_state_settings (org_id, state, counties, cities, filing_types, file_date_window_days, include_dba, updated_by)
+         VALUES (app.current_org(), $1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (org_id, state) DO UPDATE SET
+           counties = EXCLUDED.counties, cities = EXCLUDED.cities, filing_types = EXCLUDED.filing_types,
            file_date_window_days = EXCLUDED.file_date_window_days, include_dba = EXCLUDED.include_dba,
            updated_at = now(), updated_by = EXCLUDED.updated_by
-         RETURNING counties, filing_types, file_date_window_days, include_dba, updated_at`,
-        [body.counties.map((c) => c.toUpperCase()), body.filing_types.map((t) => t.toUpperCase()),
-          body.file_date_window_days, body.include_dba, sess.user_id],
+         RETURNING state, counties, cities, filing_types, file_date_window_days, include_dba, updated_at`,
+        [state, body.counties.map((c) => c.toUpperCase()), body.cities.map((c) => c.toUpperCase()),
+          body.filing_types.map((t) => t.toUpperCase()), body.file_date_window_days, body.include_dba, sess.user_id],
       );
       await audit(q, {
-        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'leadsource.settings.update', ip: req.ip, diff: body,
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'leadsource.settings.update', ip: req.ip,
+        diff: { state, ...body },
       });
       return row;
     });
   });
 
+  app.delete('/leadsource/settings/:state', async (req) => {
+    req.requireRole('owner');
+    const sess = req.requireAuth();
+    await requireLeadSourceEnabled(req);
+    const state = (req.params as { state: string }).state.toUpperCase();
+
+    return req.db(async (q) => {
+      await q.exec(`DELETE FROM leadsource_state_settings WHERE org_id = app.current_org() AND state = $1`, [state]);
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'leadsource.settings.remove_state', ip: req.ip, diff: { state },
+      });
+      return { removed: state };
+    });
+  });
+
   const leadsQuery = z.object({
     enrichment_status: z.enum(['new', 'enriching', 'enriched', 'skipped']).optional(),
-    source: z.enum(['fl_sunbiz_cor', 'fl_sunbiz_fic']).optional(),
+    source: z.enum(SOURCE_KEYS).optional(),
     page: z.coerce.number().int().min(1).default(1),
     page_size: z.coerce.number().int().min(1).max(100).default(50),
   });
@@ -474,7 +522,7 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
     const sess = req.requireAuth();
     await requireLeadSourceEnabled(req);
     const { items } = z.object({
-      items: z.array(z.object({ source: z.enum(['fl_sunbiz_cor', 'fl_sunbiz_fic']), source_id: z.string().min(1) })).min(1).max(500),
+      items: z.array(z.object({ source: z.enum(SOURCE_KEYS), source_id: z.string().min(1) })).min(1).max(500),
     }).parse(req.body);
 
     return req.db(async (q) => {
@@ -581,6 +629,87 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
       );
       if (!row) throw new HttpError(404, 'No Brave key saved yet', 'not_found');
       await audit(q, { orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'leadsource.provider_key.remove', ip: req.ip });
+      return { ok: true };
+    });
+  });
+
+  // Nationwide paid-provider slot (item 3/4 of the expansion brief): no
+  // vendor is picked yet, so there's nothing to actually call — this is
+  // the scaffolding (platform-wide access flag + org BYO key, same
+  // encrypted-at-rest shape as the Brave key above) that a real
+  // LeadFilingSource implementation drops into once one is chosen. See
+  // 067_leadsource_nationwide_provider.sql's header for the full design.
+  app.get('/leadsource/nationwide-provider', async (req) => {
+    req.requireRole('viewer');
+    await requireLeadSourceEnabled(req);
+    return req.db(async (q) => {
+      const org = await q.one<{ modules: Record<string, boolean> | null }>(
+        `SELECT modules FROM organizations WHERE id = $1`, [req.ctx.orgId],
+      );
+      const byoKey = await q.one(
+        `SELECT provider, key_last4, status, last_tested_at, last_error, created_at
+           FROM leadsource_nationwide_provider_keys WHERE org_id = app.current_org() AND revoked_at IS NULL`,
+      );
+      return {
+        platform_access: isModuleEnabled(org?.modules, 'leadsource_nationwide_provider', false),
+        byo_key: byoKey,
+      };
+    });
+  });
+
+  app.put('/leadsource/nationwide-provider-key', async (req) => {
+    req.requireRole('owner');
+    const sess = req.requireAuth();
+    await requireLeadSourceEnabled(req);
+    const { provider, key } = z.object({
+      provider: z.string().trim().min(2).max(60),
+      key: z.string().trim().min(8).max(300),
+    }).parse(req.body);
+
+    const { enc, iv, tag } = encryptSecret(key);
+    const last4 = key.slice(-4);
+
+    return req.db(async (q) => {
+      await q.exec(
+        `INSERT INTO leadsource_nationwide_provider_keys (org_id, provider, key_enc, key_iv, key_tag, key_last4, created_by)
+         VALUES (app.current_org(), $1, $2, $3, $4, $5, $6)
+         ON CONFLICT (org_id, provider) WHERE revoked_at IS NULL DO UPDATE SET
+           key_enc = $2, key_iv = $3, key_tag = $4, key_last4 = $5,
+           status = 'untested', last_tested_at = NULL, last_error = NULL, created_by = $6, created_at = now()`,
+        [provider, enc, iv, tag, last4, sess.user_id],
+      );
+      await audit(q, { orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'leadsource.nationwide_key.save', ip: req.ip, diff: { provider, key_last4: last4 } });
+      return { ok: true };
+    });
+  });
+
+  app.post('/leadsource/nationwide-provider-key/test', async (req) => {
+    req.requireRole('owner');
+    await requireLeadSourceEnabled(req);
+    const row = await req.db((q) =>
+      q.one<{ id: string }>(
+        `SELECT id FROM leadsource_nationwide_provider_keys WHERE org_id = app.current_org() AND revoked_at IS NULL`,
+      ),
+    );
+    if (!row) throw new HttpError(404, 'No key saved yet', 'not_found');
+    // Nothing to call yet — no vendor is wired into sources.py. Reported
+    // honestly as "untested" rather than faking an ok/invalid result.
+    return { result: 'untested', detail: 'No nationwide provider is wired up yet — this key will be used once one is.' };
+  });
+
+  app.delete('/leadsource/nationwide-provider-key', async (req) => {
+    req.requireRole('owner');
+    const sess = req.requireAuth();
+    await requireLeadSourceEnabled(req);
+
+    return req.db(async (q) => {
+      const row = await q.one<{ id: string }>(
+        `UPDATE leadsource_nationwide_provider_keys SET revoked_at = now()
+          WHERE org_id = app.current_org() AND revoked_at IS NULL
+        RETURNING id`,
+      );
+      if (!row) throw new HttpError(404, 'No key saved yet', 'not_found');
+      await audit(q, { orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'leadsource.nationwide_key.remove', ip: req.ip });
       return { ok: true };
     });
   });

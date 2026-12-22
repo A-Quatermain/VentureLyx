@@ -10,7 +10,8 @@ import { API_BASE } from '@/lib/config';
 import type {
   OrgProfile, AISettingsResponse, AIProviderPreference, AIFeature, AIModelOverride, AIProvider,
   ServiceArea, GscStatus, GrowSenderProfile, BillingStatus, GrowAlternateChannelSettings, GrowMailbox,
-  OperateIntakeKey, OperateIntakeKeyCreated, LeadSourceSettings, LeadSourceProviderKey, LeadResponseSettings,
+  OperateIntakeKey, OperateIntakeKeyCreated, LeadSourceSettingsResponse, LeadSourceStateSettings,
+  LeadSourceStateSupport, LeadSourceProviderKey, LeadSourceNationwideProvider, LeadResponseSettings,
   EmailVerifyProviderKey, EmailVerifyOverview, EmailVerifyProviderKind,
   MetaCapiIntegration, ReviewSettings,
 } from '@/lib/types';
@@ -69,6 +70,7 @@ export default function SettingsPage() {
         <AlternateChannelSettingsCard canEdit={canEdit} />
         <LeadSourceSettingsCard canEdit={canEdit} />
         <LeadSourceProviderKeyCard />
+        <LeadSourceNationwideProviderCard />
         <EmailVerifyProvidersCard />
         <OperateIntakeKeysCard canEdit={canEdit} />
         <LeadResponseSettingsCard canEdit={canEdit} orgName={org?.name ?? 'your business'} />
@@ -745,31 +747,75 @@ function AlternateChannelSettingsCard({ canEdit }: { canEdit: boolean }) {
 }
 
 const LEADSOURCE_SETTINGS_KEY = '/leadsource/settings';
-const ALL_COUNTIES = ['BROWARD', 'PALM BEACH'] as const; // Phase 1's draft zip list only covers these two today
+const LEADSOURCE_STATE_SUPPORT_KEY = '/leadsource/state-support';
 const ALL_FILING_TYPES = ['DOMP', 'FLAL', 'FORP', 'FORL', 'DOMNP', 'FORNP', 'FORLP', 'DOMLP'] as const;
 
-function LeadSourceSettingsCard({ canEdit }: { canEdit: boolean }) {
-  const { data, isLoading, error } = useApi<LeadSourceSettings>(LEADSOURCE_SETTINGS_KEY);
-  const [draft, setDraft] = useState<LeadSourceSettings | null>(null);
+/** Type a value, press Enter (or click +), to add it as a chip; click a
+ *  chip to remove it. Replaces the old fixed BROWARD/PALM BEACH button
+ *  list — every state past FL has its own, unbounded set of real county
+ *  or city names, not a short hardcoded list this app ships with. */
+function TagInput({ label, values, onChange, disabled, placeholder }: {
+  label: string; values: string[]; onChange: (next: string[]) => void; disabled?: boolean; placeholder: string;
+}) {
+  const [input, setInput] = useState('');
+  function add() {
+    const v = input.trim().toUpperCase();
+    if (v && !values.includes(v)) onChange([...values, v]);
+    setInput('');
+  }
+  return (
+    <div>
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <div className="mt-1.5 flex flex-wrap gap-2">
+        {values.map((v) => (
+          <button
+            key={v}
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange(values.filter((x) => x !== v))}
+            className="rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-60"
+            title="Click to remove"
+          >
+            {v} ×
+          </button>
+        ))}
+        {!disabled && (
+          <div className="flex items-center gap-1">
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
+              placeholder={placeholder}
+              className="w-36 rounded-full border border-border bg-surface px-3 py-1.5 text-xs"
+            />
+            <button type="button" onClick={add} className="rounded-full bg-muted px-2 py-1.5 text-xs font-medium text-muted-foreground">
+              Add
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StateSettingsRow({ settings, catalogEntry, canEdit, onRemoved }: {
+  settings: LeadSourceStateSettings; catalogEntry: LeadSourceStateSupport['catalog'][number] | undefined;
+  canEdit: boolean; onRemoved: () => void;
+}) {
+  const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-
-  useEffect(() => { if (data) setDraft(data); }, [data]);
-
-  function toggle(list: string[], value: string): string[] {
-    return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
-  }
+  const isCounty = catalogEntry?.has_county_field ?? (settings.state === 'FL');
 
   async function onSave() {
-    if (!draft) return;
     setSaving(true);
     setSaveError(null);
     try {
-      await apiFetch(LEADSOURCE_SETTINGS_KEY, {
-        method: 'PATCH',
+      await apiFetch(`/leadsource/settings/${draft.state}`, {
+        method: 'PUT',
         body: JSON.stringify({
-          counties: draft.counties, filing_types: draft.filing_types,
+          counties: draft.counties, cities: draft.cities, filing_types: draft.filing_types,
           file_date_window_days: draft.file_date_window_days, include_dba: draft.include_dba,
         }),
       });
@@ -777,11 +823,99 @@ function LeadSourceSettingsCard({ canEdit }: { canEdit: boolean }) {
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {
-      setSaveError(err instanceof ApiError ? err.message : 'Could not save LeadSource settings.');
+      setSaveError(err instanceof ApiError ? err.message : 'Could not save.');
     } finally {
       setSaving(false);
     }
   }
+
+  async function onRemove() {
+    if (!window.confirm(`Stop pulling ${catalogEntry?.name ?? draft.state} leads for this business?`)) return;
+    await apiFetch(`/leadsource/settings/${draft.state}`, { method: 'DELETE' });
+    await mutate(LEADSOURCE_SETTINGS_KEY);
+    onRemoved();
+  }
+
+  return (
+    <div className="rounded-lg border border-border p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <p className="font-display text-sm font-bold tracking-tight">{catalogEntry?.name ?? draft.state}</p>
+        {canEdit && (
+          <button type="button" onClick={onRemove} className="text-xs text-destructive hover:underline">Remove</button>
+        )}
+      </div>
+      <fieldset disabled={!canEdit} className="contents">
+        {isCounty ? (
+          <TagInput
+            label="Counties" values={draft.counties} disabled={!canEdit} placeholder="e.g. BROWARD"
+            onChange={(counties) => setDraft({ ...draft, counties })}
+          />
+        ) : (
+          <TagInput
+            label="Cities" values={draft.cities} disabled={!canEdit} placeholder="e.g. DENVER"
+            onChange={(cities) => setDraft({ ...draft, cities })}
+          />
+        )}
+
+        {draft.state === 'FL' && (
+          <>
+            <p className="mt-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Filing types</p>
+            <div className="mt-1.5 flex flex-wrap gap-2">
+              {ALL_FILING_TYPES.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setDraft({
+                    ...draft,
+                    filing_types: draft.filing_types.includes(t)
+                      ? draft.filing_types.filter((x) => x !== t) : [...draft.filing_types, t],
+                  })}
+                  className={`rounded-full px-3 py-1.5 text-xs font-medium ${draft.filing_types.includes(t) ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+            <label className="mt-4 flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
+              <span className="text-sm font-medium">Include fictitious name (DBA) filings</span>
+              <input
+                type="checkbox"
+                checked={draft.include_dba}
+                onChange={(e) => setDraft({ ...draft, include_dba: e.target.checked })}
+                className="h-5 w-5 rounded border-border accent-[hsl(var(--primary))]"
+              />
+            </label>
+          </>
+        )}
+
+        <label className="mt-4 flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
+          <span className="text-sm font-medium">File date window (days)</span>
+          <input
+            type="number"
+            min={1}
+            max={365}
+            value={draft.file_date_window_days}
+            onChange={(e) => setDraft({ ...draft, file_date_window_days: Number(e.target.value) || 30 })}
+            className="w-20 rounded-lg border border-border bg-surface px-2 py-1 text-right text-sm"
+          />
+        </label>
+
+        {canEdit && (
+          <div className="mt-4 flex items-center gap-3">
+            <Button onClick={onSave} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+            {saveError && <span className="text-sm text-destructive">{saveError}</span>}
+            {saved && <span className="text-sm text-success">Saved.</span>}
+          </div>
+        )}
+      </fieldset>
+    </div>
+  );
+}
+
+function LeadSourceSettingsCard({ canEdit }: { canEdit: boolean }) {
+  const { data, isLoading, error } = useApi<LeadSourceSettingsResponse>(LEADSOURCE_SETTINGS_KEY);
+  const { data: support } = useApi<LeadSourceStateSupport>(LEADSOURCE_STATE_SUPPORT_KEY);
+  const [addingState, setAddingState] = useState('');
 
   // A 403 here means the module itself is off for this org — not a load
   // failure, just "nothing to configure yet."
@@ -799,78 +933,65 @@ function LeadSourceSettingsCard({ canEdit }: { canEdit: boolean }) {
     );
   }
 
+  const configuredStates = new Set((data?.states ?? []).map((s) => s.state));
+  const catalog = support?.catalog ?? [];
+  const availableToAdd = catalog.filter((c) => c.access === 'available' && !configuredStates.has(c.state));
+  const comingSoon = catalog.filter((c) => c.access === 'planned');
+
+  async function onAddState() {
+    if (!addingState) return;
+    await apiFetch(`/leadsource/settings/${addingState}`, {
+      method: 'PUT',
+      body: JSON.stringify({ counties: [], cities: [], filing_types: [], file_date_window_days: 30, include_dba: false }),
+    });
+    await mutate(LEADSOURCE_SETTINGS_KEY);
+    setAddingState('');
+  }
+
   return (
     <Card className="p-6">
       <div className="mb-1 flex items-center gap-2">
-        <UsersThree size={18} className="text-primary" />
+        <MapPin size={18} className="text-primary" />
         <p className="font-display text-lg font-bold tracking-tight">LeadSource</p>
       </div>
       <p className="mb-4 text-xs text-muted-foreground">
-        New Florida business filings (Sunbiz), matched to the counties and filing types below and brought
-        into Source as leads once a day.
+        New business filings, state by state, matched to the counties or cities below and brought into
+        Source as leads once a day.
       </p>
-      {isLoading || !draft ? (
+      {isLoading || !data ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : (
-        <fieldset disabled={!canEdit} className="contents">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Counties</p>
-          <div className="mt-1.5 flex flex-wrap gap-2">
-            {ALL_COUNTIES.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setDraft({ ...draft, counties: toggle(draft.counties, c) })}
-                className={`rounded-full px-3 py-1.5 text-xs font-medium ${draft.counties.includes(c) ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}
-              >
-                {c}
-              </button>
-            ))}
-          </div>
-
-          <p className="mt-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Filing types</p>
-          <div className="mt-1.5 flex flex-wrap gap-2">
-            {ALL_FILING_TYPES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setDraft({ ...draft, filing_types: toggle(draft.filing_types, t) })}
-                className={`rounded-full px-3 py-1.5 text-xs font-medium ${draft.filing_types.includes(t) ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-
-          <label className="mt-4 flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
-            <span className="text-sm font-medium">File date window (days)</span>
-            <input
-              type="number"
-              min={1}
-              max={365}
-              value={draft.file_date_window_days}
-              onChange={(e) => setDraft({ ...draft, file_date_window_days: Number(e.target.value) || 7 })}
-              className="w-20 rounded-lg border border-border bg-surface px-2 py-1 text-right text-sm"
+        <div className="space-y-4">
+          {data.states.map((s) => (
+            <StateSettingsRow
+              key={s.state} settings={s} canEdit={canEdit}
+              catalogEntry={catalog.find((c) => c.state === s.state)}
+              onRemoved={() => { /* list refetches via mutate above */ }}
             />
-          </label>
+          ))}
 
-          <label className="mt-2 flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
-            <span className="text-sm font-medium">Include fictitious name (DBA) filings</span>
-            <input
-              type="checkbox"
-              checked={draft.include_dba}
-              onChange={(e) => setDraft({ ...draft, include_dba: e.target.checked })}
-              className="h-5 w-5 rounded border-border accent-[hsl(var(--primary))]"
-            />
-          </label>
-
-          {canEdit && (
-            <div className="mt-4 flex items-center gap-3">
-              <Button onClick={onSave} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
-              {saveError && <span className="text-sm text-destructive">{saveError}</span>}
-              {saved && <span className="text-sm text-success">Saved.</span>}
+          {canEdit && availableToAdd.length > 0 && (
+            <div className="flex items-center gap-2 rounded-lg border border-dashed border-border p-3">
+              <select
+                value={addingState}
+                onChange={(e) => setAddingState(e.target.value)}
+                className="rounded-lg border border-border bg-surface px-2 py-1.5 text-sm"
+              >
+                <option value="">Add a state…</option>
+                {availableToAdd.map((c) => (
+                  <option key={c.state} value={c.state}>{c.name}</option>
+                ))}
+              </select>
+              <Button onClick={onAddState} disabled={!addingState}>Add</Button>
             </div>
           )}
-        </fieldset>
+
+          {comingSoon.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              <span className="font-medium">Coming soon:</span> {comingSoon.map((c) => c.name).join(', ')}
+            </p>
+          )}
+        </div>
       )}
     </Card>
   );
@@ -1010,6 +1131,142 @@ function LeadSourceProviderKeyCard() {
               />
             </div>
             <Button onClick={onSave} disabled={saving || !keyDraft.trim()}>{saving ? 'Saving…' : 'Save'}</Button>
+          </div>
+          {actionError && <p className="mt-2 text-sm text-destructive">{actionError}</p>}
+        </>
+      )}
+    </Card>
+  );
+}
+
+const NATIONWIDE_PROVIDER_KEY = '/leadsource/nationwide-provider';
+
+/** LeadSource nationwide-expansion task, item 3/4: no vendor has been
+ *  picked for the paid multi-state filing feed yet, so this card can
+ *  only show the slot itself — whether the account team has turned on
+ *  platform-wide access, and a place to paste an org's own key once a
+ *  vendor exists to get one from. Nothing here claims a feed is live. */
+function LeadSourceNationwideProviderCard() {
+  const role = useRole();
+  const canEdit = atLeast(role, 'owner');
+  const { data, isLoading, error } = useApi<LeadSourceNationwideProvider>(NATIONWIDE_PROVIDER_KEY);
+  const [providerDraft, setProviderDraft] = useState('');
+  const [keyDraft, setKeyDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [testResult, setTestResult] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  if (error instanceof ApiError && error.code === 'module_disabled') return null;
+  if (!canEdit) return null;
+
+  async function onSave() {
+    if (!providerDraft.trim() || !keyDraft.trim()) return;
+    setSaving(true);
+    setActionError(null);
+    try {
+      await apiFetch(`${NATIONWIDE_PROVIDER_KEY}-key`, {
+        method: 'PUT',
+        body: JSON.stringify({ provider: providerDraft.trim(), key: keyDraft.trim() }),
+      });
+      setKeyDraft('');
+      setTestResult(null);
+      await mutate(NATIONWIDE_PROVIDER_KEY);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Could not save this key.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function onTest() {
+    setTesting(true);
+    setActionError(null);
+    try {
+      const res = await apiFetch<{ result: string; detail: string | null }>(`${NATIONWIDE_PROVIDER_KEY}-key/test`, { method: 'POST' });
+      setTestResult(res.detail ?? res.result);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Could not test this key.');
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function onRemove() {
+    setRemoving(true);
+    setActionError(null);
+    try {
+      await apiFetch(`${NATIONWIDE_PROVIDER_KEY}-key`, { method: 'DELETE' });
+      setTestResult(null);
+      await mutate(NATIONWIDE_PROVIDER_KEY);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Could not remove this key.');
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center gap-2">
+        <MapPin size={18} className="text-primary" />
+        <p className="font-display text-lg font-bold tracking-tight">Nationwide provider (optional, coming soon)</p>
+      </div>
+      <p className="mb-4 text-xs text-muted-foreground">
+        For states LeadSource doesn&apos;t cover yet with a free state feed, a paid nationwide provider can
+        fill the gap — no vendor is selected yet. Once one is, your account team can turn on platform access,
+        or you can bring your own key for that vendor here.
+      </p>
+
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          <div className="mb-4 flex items-center justify-between rounded-lg border border-border p-3 text-sm">
+            <span className="font-medium">Platform-wide access</span>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${data?.platform_access ? 'bg-success/10 text-success' : 'bg-muted text-muted-foreground'}`}>
+              {data?.platform_access ? 'Turned on by your account team' : 'Not turned on'}
+            </span>
+          </div>
+
+          {data?.byo_key && (
+            <div className="mb-4 rounded-lg border border-border p-3 text-sm">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">{data.byo_key.provider} key ending •••{data.byo_key.key_last4}</span>
+                <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                  {data.byo_key.status === 'untested' ? 'Not tested yet' : data.byo_key.status}
+                </span>
+              </div>
+              <div className="mt-3 flex items-center gap-2">
+                <Button variant="ghost" onClick={onTest} disabled={testing}>{testing ? 'Checking…' : 'Check status'}</Button>
+                <Button variant="ghost" onClick={onRemove} disabled={removing}>{removing ? 'Removing…' : 'Remove'}</Button>
+              </div>
+              {testResult && <p className="mt-2 text-xs text-muted-foreground">{testResult}</p>}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-end gap-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">Provider name</label>
+              <input
+                value={providerDraft}
+                onChange={(e) => setProviderDraft(e.target.value)}
+                placeholder="e.g. acme-data"
+                className="w-40 rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex-1">
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">{data?.byo_key ? 'Replace key' : 'API key'}</label>
+              <input
+                type="password"
+                value={keyDraft}
+                onChange={(e) => setKeyDraft(e.target.value)}
+                autoComplete="new-password"
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+              />
+            </div>
+            <Button onClick={onSave} disabled={saving || !providerDraft.trim() || !keyDraft.trim()}>{saving ? 'Saving…' : 'Save'}</Button>
           </div>
           {actionError && <p className="mt-2 text-sm text-destructive">{actionError}</p>}
         </>
