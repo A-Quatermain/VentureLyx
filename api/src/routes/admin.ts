@@ -103,6 +103,8 @@ export default async function adminRoutes(app: FastifyInstance) {
     sweep_locked_orgs: 26, // fires daily; +2h buffer past the usual 24
     disk_check: 26, // fires daily; +2h buffer past the usual 24
     purge_deleted_orgs: 26, // fires daily; +2h buffer past the usual 24
+    postgres_backup: 26, // fires daily; +2h buffer past the usual 24
+    backup_restore_test: 170, // fires weekly; +2h buffer past the usual 168
   };
 
   app.get('/admin/cron-health', async (req, reply) => {
@@ -135,6 +137,38 @@ export default async function adminRoutes(app: FastifyInstance) {
       const diskUsagePercent = Math.round((diskUsedBlocks / (diskUsedBlocks + disk.bavail)) * 1000) / 10;
 
       return { jobs, diskUsagePercent };
+    });
+  });
+
+  // ---- Uptime (api/src/scripts/uptimeCheck.ts, every 5 minutes) ---------
+  // Current status per target plus recent history, for the admin health
+  // page. "Current" is each target's own latest row, not a shared
+  // timestamp — the checks run in sequence, a few seconds apart.
+  app.get('/admin/uptime', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+
+    return withPlatform(async (q) => {
+      await auditAdmin(q, req, 'admin.uptime.view');
+      const rows = await q.rows<{
+        target: string; checked_at: string; up: boolean; status_code: number | null;
+        response_ms: number | null; error: string | null;
+      }>(
+        `SELECT target, checked_at, up, status_code, response_ms, error
+           FROM uptime_checks
+          WHERE checked_at > now() - interval '24 hours'
+          ORDER BY target, checked_at DESC`,
+      );
+      const byTarget = new Map<string, typeof rows>();
+      for (const r of rows) {
+        if (!byTarget.has(r.target)) byTarget.set(r.target, []);
+        byTarget.get(r.target)!.push(r);
+      }
+      const targets = [...byTarget.entries()].map(([target, history]) => ({
+        target,
+        current: history[0] ?? null,
+        history: history.slice(0, 50),
+      }));
+      return { targets };
     });
   });
 

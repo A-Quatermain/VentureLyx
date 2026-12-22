@@ -315,3 +315,22 @@ export function accountDeletedEmail(fullName: string): RenderedEmail {
     text: `Your Venturelyx account has been deleted, as you requested. You've been signed out everywhere.\n\nAny business you were part of keeps its own data — only your personal account and access were removed. If you didn't request this, contact support immediately.`,
   };
 }
+
+export function uptimeDownEmail(target: string, error: string): RenderedEmail {
+  return {
+    subject: `DOWN: ${target}`,
+    html: layout(`
+      <p><strong>${escapeHtml(target)}</strong> has failed its last two uptime checks in a row.</p>
+      <p style="color:#6b7280;font-size:13px;">${escapeHtml(error)}</p>
+    `),
+    text: `${target} has failed its last two uptime checks in a row.\n\n${error}`,
+  };
+}
+
+export function uptimeRecoveredEmail(target: string): RenderedEmail {
+  return {
+    subject: `RECOVERED: ${target}`,
+    html: layout(`<p><strong>${escapeHtml(target)}</strong> is back up.</p>`),
+    text: `${target} is back up.`,
+  };
+}

@@ -5,7 +5,7 @@ import { Users, Buildings, ListChecks, Warning, CheckCircle } from '@phosphor-ic
 import { useApi } from '@/lib/useApi';
 import { PageHeader } from '@/components/Primitives';
 import { Card } from '@/components/ui/Card';
-import type { AdminSummary, CronHealthResponse } from '@/lib/types';
+import type { AdminSummary, CronHealthResponse, UptimeResponse } from '@/lib/types';
 
 const DISK_WARN_PERCENT = 80;
 
@@ -20,6 +20,9 @@ const JOB_LABEL: Record<string, string> = {
   leadsource_quarterly_due: 'LeadSource quarterly backfill',
   sweep_locked_orgs: 'Locked-org retention sweep',
   disk_check: 'Disk usage check (daily)',
+  purge_deleted_orgs: 'Deleted-org purge sweep (daily)',
+  postgres_backup: 'Postgres backup (nightly)',
+  backup_restore_test: 'Backup restore test (weekly)',
 };
 
 function timeAgo(iso: string | null): string {
@@ -73,6 +76,48 @@ function CronHealthCard() {
   );
 }
 
+function UptimeCard() {
+  const { data, isLoading } = useApi<UptimeResponse>('/admin/uptime', { refreshInterval: 60_000 });
+  const anyDown = data?.targets.some((t) => t.current && !t.current.up) ?? false;
+
+  return (
+    <Card className="p-6">
+      <div className="mb-3 flex items-center gap-2">
+        {anyDown ? <Warning size={20} weight="fill" className="text-destructive" /> : <CheckCircle size={20} weight="fill" className="text-success" />}
+        <p className="font-display text-lg font-bold tracking-tight">Uptime</p>
+      </div>
+      {isLoading || !data ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : data.targets.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No checks recorded yet.</p>
+      ) : (
+        <div className="space-y-2">
+          {data.targets.map((t) => {
+            const down = t.current && !t.current.up;
+            const recentlyDown = t.history.filter((h) => !h.up).length;
+            return (
+              <div key={t.target} className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm">
+                <div>
+                  <p className="font-medium">{t.target}</p>
+                  <p className="text-xs text-muted-foreground">
+                    last checked {timeAgo(t.current?.checked_at ?? null)}
+                    {t.current?.response_ms != null && ` · ${t.current.response_ms}ms`}
+                    {down && t.current?.error && <span className="text-destructive"> · {t.current.error}</span>}
+                    {recentlyDown > 0 && <span> · {recentlyDown} failed check(s) in the last 24h</span>}
+                  </p>
+                </div>
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${down ? 'bg-destructive/10 text-destructive' : 'bg-success/10 text-success'}`}>
+                  {down ? 'Down' : 'Up'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export default function AdminDashboardPage() {
   const { data, isLoading } = useApi<AdminSummary>('/admin/summary');
 
@@ -92,8 +137,9 @@ export default function AdminDashboardPage() {
           </Link>
         ))}
       </div>
-      <div className="mt-4">
+      <div className="mt-4 grid gap-4 md:grid-cols-2">
         <CronHealthCard />
+        <UptimeCard />
       </div>
     </div>
   );

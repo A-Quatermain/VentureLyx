@@ -1921,6 +1921,19 @@ export interface CronHealthResponse {
   diskUsagePercent: number;
 }
 
+export interface UptimeCheckEntry {
+  target: string;
+  checked_at: string;
+  up: boolean;
+  status_code: number | null;
+  response_ms: number | null;
+  error: string | null;
+}
+
+export interface UptimeResponse {
+  targets: Array<{ target: string; current: UptimeCheckEntry | null; history: UptimeCheckEntry[] }>;
+}
+
 export interface AdminUser {
   id: string;
   email: string;

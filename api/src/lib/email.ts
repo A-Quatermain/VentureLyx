@@ -95,7 +95,8 @@ export type EmailTemplate =
   | 'lead_owner_alert' | 'lead_auto_reply' | 'review_request'
   | 'build_action' | 'build_digest'
   | 'data_export_ready' | 'data_export_failed'
-  | 'org_deletion_scheduled' | 'org_restored' | 'account_deleted';
+  | 'org_deletion_scheduled' | 'org_restored' | 'account_deleted'
+  | 'uptime_down' | 'uptime_recovered';
 
 export interface SendEmailInput {
   to: string;

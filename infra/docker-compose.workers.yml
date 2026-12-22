@@ -128,6 +128,20 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-}
       PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-https://api.venturelyx.com/v1}
+      # api/src/scripts/uptimeCheck.ts and syncBackup.ts, both invoked
+      # one-off against this image (docker compose run --rm grow-worker
+      # node dist/scripts/...), not part of the always-on loop.
+      PLATFORM_ALERT_EMAIL: ${PLATFORM_ALERT_EMAIL:-}
+      BACKUP_SYNC_ENDPOINT: ${BACKUP_SYNC_ENDPOINT:-}
+      BACKUP_SYNC_ACCESS_KEY: ${BACKUP_SYNC_ACCESS_KEY:-}
+      BACKUP_SYNC_SECRET_KEY: ${BACKUP_SYNC_SECRET_KEY:-}
+      BACKUP_SYNC_BUCKET: ${BACKUP_SYNC_BUCKET:-}
+    volumes:
+      # Read-only — api/src/scripts/checkDiskUsage.ts measures backup
+      # storage usage; nothing in this container ever writes here
+      # (scripts/backup-postgres.sh runs on the host, against the
+      # vx-postgres container's own /backups mount, not this one).
+      - /opt/venturelyx/backups:/backups:ro
     depends_on:
       postgres:
         condition: service_healthy

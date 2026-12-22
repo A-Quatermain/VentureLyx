@@ -28,17 +28,48 @@
  * >> /opt/venturelyx/logs/vx-disk-check.log 2>&1` — reuses the grow-worker
  * image (venturelyx/api:latest) like sweepLockedOrgs.ts, no new image.
  */
-import { statfsSync } from 'node:fs';
+import { statfsSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { withPlatform, shutdown } from '../lib/db.js';
 
 const JOB_NAME = 'disk_check';
 const WARN_PERCENT = 80;
 const FAIL_PERCENT = 90;
+// infra/docker-compose.workers.yml mounts this read-only into grow-worker
+// specifically for this check — backups live on the same single disk as
+// everything else here (confirmed: this host has no separate volume for
+// them), so they're already counted in diskUsagePercent() below; this is
+// purely to make how much of that usage is backups visible, per the
+// 2026-12-22 ops brief ("include backup storage usage").
+const BACKUP_DIR = '/backups';
 
 function diskUsagePercent(): number {
   const d = statfsSync('/');
   const used = d.blocks - d.bfree;
   return Math.round((used / (used + d.bavail)) * 1000) / 10;
+}
+
+function dirSizeBytes(dir: string): number {
+  let total = 0;
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return 0; // not mounted, or doesn't exist yet — not fatal, just unreported
+  }
+  for (const name of entries) {
+    const full = join(dir, name);
+    const st = statSync(full, { throwIfNoEntry: false });
+    if (!st) continue;
+    total += st.isDirectory() ? dirSizeBytes(full) : st.size;
+  }
+  return total;
+}
+
+function humanBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)}G`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)}M`;
+  return `${Math.round(bytes / 1024)}K`;
 }
 
 async function recordCronHealth(success: boolean, detail: string, error: string | null) {
@@ -55,22 +86,23 @@ async function recordCronHealth(success: boolean, detail: string, error: string 
 
 async function main() {
   const pct = diskUsagePercent();
-  console.log(`Disk usage on /: ${pct}%`);
+  const backupSize = humanBytes(dirSizeBytes(BACKUP_DIR));
+  console.log(`Disk usage on /: ${pct}% (backups: ${backupSize})`);
 
   if (pct >= FAIL_PERCENT) {
     const msg = `Disk at ${pct}% — at or above the ${FAIL_PERCENT}% fail threshold`;
     console.error(msg);
-    await recordCronHealth(false, `${pct}% used`, msg);
+    await recordCronHealth(false, `${pct}% used, backups: ${backupSize}`, msg);
     process.exitCode = 1;
     return;
   }
 
   if (pct >= WARN_PERCENT) {
-    await recordCronHealth(true, `WARNING: ${pct}% used — at or above the ${WARN_PERCENT}% warn threshold`, null);
+    await recordCronHealth(true, `WARNING: ${pct}% used, backups: ${backupSize} — at or above the ${WARN_PERCENT}% warn threshold`, null);
     return;
   }
 
-  await recordCronHealth(true, `${pct}% used`, null);
+  await recordCronHealth(true, `${pct}% used, backups: ${backupSize}`, null);
 }
 
 main()
