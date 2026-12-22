@@ -98,7 +98,7 @@ SELECT severity, summary, detail->>'count' AS pages, detail->>'auto_fixable' AS 
 ## 6. Schedule
 
 ```bash
-(sudo crontab -l 2>/dev/null; echo "0 4 * * * cd /opt/venturelyx && DB_DSN=\"postgresql://venturelyx:\$(grep ^POSTGRES_PASSWORD infra/.env | cut -d= -f2)@127.0.0.1:5432/venturelyx\" /usr/bin/python3 scripts/crawl.py --all-due >> /var/log/vx-crawl.log 2>&1") | sudo crontab -
+(sudo crontab -l 2>/dev/null; echo "0 4 * * * cd /opt/venturelyx && DB_DSN=\"postgresql://venturelyx_app:\$(grep ^APP_DB_PASSWORD infra/.env | cut -d= -f2)@127.0.0.1:5432/venturelyx\" /usr/bin/python3 scripts/crawl.py --all-due >> /var/log/vx-crawl.log 2>&1") | sudo crontab -
 ```
 
 ---

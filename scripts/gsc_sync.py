@@ -6,9 +6,11 @@ Venturelyx :: queue a Google Search Console sync.
     python3 scripts/gsc_sync.py --org <org_id>
     python3 scripts/gsc_sync.py --status
 
-Same shape as scripts/crawl.py: connects with the superuser DSN (cross-tenant
-by design — this is a maintenance script run from cron on the host, not
-through the app role), inserts job_queue rows for the worker to claim.
+Same shape as scripts/crawl.py: connects as the APP role (venturelyx_app /
+APP_DB_PASSWORD) with app.is_staff set explicitly for the cross-tenant
+enumeration, not the bare Postgres superuser this script originally used
+(that bypasses RLS unconditionally, with no backstop — see the security
+audit that found this). Inserts job_queue rows for the worker to claim.
 Run once daily; GSC data lags 2-3 days anyway, so there is nothing to gain
 from running it more often (see workers/seo/gsc.py's window).
 """
@@ -39,6 +41,10 @@ def main() -> int:
 
     conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=True)
     cur = conn.cursor()
+    # Session-scoped (is_local=false) — see scripts/crawl.py's comment at
+    # the same call for why: autocommit makes is_local=true revert
+    # immediately, and this connection is dedicated/short-lived anyway.
+    cur.execute("SELECT set_config('app.is_staff', 'on', false)")
 
     if args.status:
         cur.execute(

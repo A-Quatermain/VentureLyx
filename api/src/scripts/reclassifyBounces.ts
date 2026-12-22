@@ -98,7 +98,11 @@ async function main() {
 
   let totalChanged = 0, totalNewlyHard = 0, totalNewlySuppressed = 0;
   for (const [orgId, orgRows] of byOrg) {
-    const result = await withTenant({ orgId, userId: null, isStaff: true }, (q) => reclassifyOrg(q, orgId, orgRows));
+    // isStaff: false — every write below is matched by a specific row/
+    // campaign/contact id already resolved to this org by the withPlatform
+    // scan above, so staff mode buys nothing here and removes the one RLS
+    // backstop a future edit could otherwise rely on (see buildDailyCycle.ts).
+    const result = await withTenant({ orgId, userId: null, isStaff: false }, (q) => reclassifyOrg(q, orgId, orgRows));
     totalChanged += result.changed;
     totalNewlyHard += result.newlyHard;
     totalNewlySuppressed += result.newlySuppressed;

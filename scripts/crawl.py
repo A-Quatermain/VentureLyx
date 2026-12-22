@@ -13,6 +13,15 @@ latest seo_competitor_crawls row is >7 days old, or has none at all. Add it
 to the same crontab entry documented in docs/DEPLOY-GSC.md's cron section,
 e.g. daily alongside --all-due; the 7-day check on our side is what actually
 keeps it weekly-ish, not the cron interval.
+
+Connects as the APP role (venturelyx_app / APP_DB_PASSWORD), not the bare
+Postgres superuser this script originally used — the superuser bypasses
+RLS unconditionally, with no backstop if a future edit to this file ever
+added a query that wasn't already org_id-scoped by hand (see the security
+audit that found this; same fix already applied to leadsource_due.py and
+leadsource_quarterly_due.py for an unrelated reason). app.is_staff is set
+explicitly instead, the same way every other platform-wide (org_id IS
+NULL / multi-org enumeration) write in this codebase does it.
 """
 from __future__ import annotations
 
@@ -42,6 +51,11 @@ def main() -> int:
 
     conn = psycopg.connect(dsn, row_factory=dict_row, autocommit=True)
     cur = conn.cursor()
+    # Session-scoped (is_local=false): autocommit means every statement is
+    # its own implicit transaction, so SET LOCAL semantics (is_local=true)
+    # would revert before the next statement. This connection is dedicated
+    # and short-lived, so there's no pooled "next transaction" to leak into.
+    cur.execute("SELECT set_config('app.is_staff', 'on', false)")
 
     if args.status:
         print("=== queue ===")

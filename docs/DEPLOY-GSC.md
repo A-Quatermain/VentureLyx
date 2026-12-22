@@ -54,7 +54,7 @@ more, so `workers/seo/gsc.py` always re-pulls a rolling 5-day window and
 upserts — running it more than once a day buys nothing.
 
 ```bash
-(sudo crontab -l 2>/dev/null; echo "0 5 * * * cd /opt/venturelyx && DB_DSN=\"postgresql://venturelyx:\$(grep ^POSTGRES_PASSWORD infra/.env | cut -d= -f2)@127.0.0.1:5432/venturelyx\" /usr/bin/python3 scripts/gsc_sync.py --all-due >> /var/log/vx-gsc-sync.log 2>&1") | sudo crontab -
+(sudo crontab -l 2>/dev/null; echo "0 5 * * * cd /opt/venturelyx && DB_DSN=\"postgresql://venturelyx_app:\$(grep ^APP_DB_PASSWORD infra/.env | cut -d= -f2)@127.0.0.1:5432/venturelyx\" /usr/bin/python3 scripts/gsc_sync.py --all-due >> /var/log/vx-gsc-sync.log 2>&1") | sudo crontab -
 ```
 
 Check what's connected and when it last synced:
