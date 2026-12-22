@@ -10,4 +10,4 @@ export const SITE_NAME = 'Venturelyx';
 export const SITE_DESCRIPTION =
   'Venturelyx is a growth platform for local service businesses — HVAC, pools, outdoor living, and home services — that finds the customers searching for you, keeps every lead in one pipeline, and drafts your review replies.';
 export const CONTACT_EMAIL = 'privacy@venturelyx.com';
-export const BASED_IN = 'South Florida';
+export const BASED_IN = 'Florida';

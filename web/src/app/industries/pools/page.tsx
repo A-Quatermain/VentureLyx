@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
 import { MarketingContentPage } from '@/components/MarketingContentPage';
-import { SITE_URL, SITE_NAME, BASED_IN } from '@/lib/siteFacts';
+import { SITE_URL, SITE_NAME } from '@/lib/siteFacts';
 
 const PATH = '/industries/pools';
 const TITLE = 'Pools';
 const DESCRIPTION =
-  `Venturelyx for pool service and pool builders in ${BASED_IN}: the real crawl that took one pool company from 1 indexed page to 15, plus speed-to-lead and review tools built for recurring and project work.`;
+  `Venturelyx for pool service and pool builders: the real crawl that took one pool company from 1 indexed page to 15, plus speed-to-lead and review tools built for recurring and project work.`;
 
 export const metadata: Metadata = {
   title: `Venturelyx for pool companies`,

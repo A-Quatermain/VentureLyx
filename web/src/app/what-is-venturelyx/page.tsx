@@ -45,8 +45,8 @@ export default function WhatIsVenturelyxPage() {
         <section>
           <h2 className="font-display text-2xl font-bold tracking-tight">Who it's for</h2>
           <p className="mt-4 leading-relaxed text-muted-foreground">
-            Venturelyx is built for local, {BASED_IN} service businesses — HVAC, pool service, outdoor living
-            (pavers, landscaping, pool decks), and home services more broadly. These are businesses that win
+            Venturelyx is built for local service businesses across the United States — HVAC, pool service,
+            outdoor living (pavers, landscaping, pool decks), and home services more broadly. These are businesses that win
             or lose jobs based on who responds first, who shows up in a Google search, and who has the most
             recent, best reviews — exactly what Venturelyx is built to help with.
           </p>
@@ -83,10 +83,10 @@ export default function WhatIsVenturelyxPage() {
         <section className="mt-12">
           <h2 className="font-display text-2xl font-bold tracking-tight">Where we're based</h2>
           <p className="mt-4 leading-relaxed text-muted-foreground">
-            Venturelyx is based in {BASED_IN}, and built first for {BASED_IN} service businesses — though the
-            platform itself isn't limited to one state. LeadSource, the module that finds newly-registered
-            businesses to prospect, currently covers Florida filings only; every other module works for any
-            local service business, wherever it operates.
+            Venturelyx is headquartered in {BASED_IN} and serves service businesses across the United
+            States — the platform isn't limited to one state. LeadSource, the module that finds
+            newly-registered businesses to prospect, currently covers Florida filings only; every other
+            module works for any local service business, wherever it operates.
           </p>
         </section>
 

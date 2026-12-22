@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
 import { MarketingContentPage } from '@/components/MarketingContentPage';
-import { SITE_URL, SITE_NAME, BASED_IN } from '@/lib/siteFacts';
+import { SITE_URL, SITE_NAME } from '@/lib/siteFacts';
 
 const PATH = '/industries/outdoor-living';
 const TITLE = 'Outdoor living';
 const DESCRIPTION =
-  `Venturelyx for pavers, landscaping, and outdoor living companies in ${BASED_IN}: find out why your best project photos aren't bringing in leads, and respond to quote requests before a competitor does.`;
+  `Venturelyx for pavers, landscaping, and outdoor living companies: find out why your best project photos aren't bringing in leads, and respond to quote requests before a competitor does.`;
 
 export const metadata: Metadata = {
   title: `Venturelyx for outdoor living companies`,

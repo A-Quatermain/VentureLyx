@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
 import { MarketingContentPage } from '@/components/MarketingContentPage';
-import { SITE_URL, SITE_NAME, BASED_IN } from '@/lib/siteFacts';
+import { SITE_URL, SITE_NAME } from '@/lib/siteFacts';
 
 const PATH = '/industries/home-services';
 const TITLE = 'Home services';
 const DESCRIPTION =
-  `Venturelyx for home service businesses in ${BASED_IN} — plumbing, electrical, roofing, cleaning, and more: respond to leads first, show up in local search, and turn jobs into reviews.`;
+  `Venturelyx for home service businesses — plumbing, electrical, roofing, cleaning, and more: respond to leads first, show up in local search, and turn jobs into reviews.`;
 
 export const metadata: Metadata = {
   title: `Venturelyx for home service businesses`,

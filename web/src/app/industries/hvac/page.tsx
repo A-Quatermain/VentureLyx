@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
 import { MarketingContentPage } from '@/components/MarketingContentPage';
-import { SITE_URL, SITE_NAME, BASED_IN } from '@/lib/siteFacts';
+import { SITE_URL, SITE_NAME } from '@/lib/siteFacts';
 
 const PATH = '/industries/hvac';
 const TITLE = 'HVAC';
 const DESCRIPTION =
-  `Venturelyx for HVAC companies in ${BASED_IN}: respond to no-AC emergency calls first, show up in local search, and turn finished jobs into Google reviews.`;
+  `Venturelyx for HVAC companies: respond to no-AC emergency calls first, show up in local search, and turn finished jobs into Google reviews.`;
 
 export const metadata: Metadata = {
   title: `Venturelyx for ${TITLE} companies`,
