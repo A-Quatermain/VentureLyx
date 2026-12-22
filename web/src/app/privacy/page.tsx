@@ -17,12 +17,7 @@ export const metadata: Metadata = {
   twitter: { card: 'summary', title: `${TITLE} — ${SITE_NAME}`, description: DESCRIPTION },
 };
 
-// DRAFT — this page did not exist before this change; there was nothing
-// to extend with a Meta Pixel section (the only thing actually asked
-// for), so this is a standard, conservative starting policy instead.
-// Have this reviewed before relying on it as your actual legal privacy
-// policy — update the effective date once it is, and remove this notice.
-const LAST_UPDATED = 'December 16, 2026 (draft — pending legal review)';
+const LAST_UPDATED = 'December 22, 2026';
 
 export default function PrivacyPolicyPage() {
   return (
@@ -30,11 +25,6 @@ export default function PrivacyPolicyPage() {
     <BreadcrumbJsonLd items={[{ name: 'Home', url: SITE_URL }, { name: TITLE, url: `${SITE_URL}${PATH}` }]} />
     <MarketingHeader />
     <main className="mx-auto max-w-3xl px-6 py-16 text-foreground">
-      <div className="mb-8 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400">
-        <strong>Draft.</strong> This page was generated as a starting point and has not been reviewed by counsel.
-        Review and adjust before treating it as final.
-      </div>
-
       <h1 className="font-display text-3xl font-bold tracking-tight">{TITLE}</h1>
       <p className="mt-1 text-sm text-muted-foreground">Last updated: {LAST_UPDATED}</p>
 

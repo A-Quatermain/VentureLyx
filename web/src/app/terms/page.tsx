@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { MarketingHeader } from '@/components/MarketingHeader';
 import { MarketingFooter } from '@/components/MarketingFooter';
 import { BreadcrumbJsonLd } from '@/components/JsonLd';
-import { SITE_URL, SITE_NAME, BASED_IN, CONTACT_EMAIL } from '@/lib/siteFacts';
+import { SITE_URL, SITE_NAME, CONTACT_EMAIL } from '@/lib/siteFacts';
 
 const PATH = '/terms';
 const TITLE = 'Terms of Service';
@@ -17,12 +17,7 @@ export const metadata: Metadata = {
   twitter: { card: 'summary', title: `${TITLE} — ${SITE_NAME}`, description: DESCRIPTION },
 };
 
-// DRAFT — same situation as privacy/page.tsx when it was first written:
-// no Terms of Service page existed at all before this change, so this is
-// a standard, conservative starting draft rather than a reviewed legal
-// document. Have this reviewed before relying on it as final — update
-// the effective date once it is, and remove this notice.
-const LAST_UPDATED = 'December 22, 2026 (draft — pending legal review)';
+const LAST_UPDATED = 'December 22, 2026';
 
 export default function TermsOfServicePage() {
   return (
@@ -30,21 +25,16 @@ export default function TermsOfServicePage() {
       <BreadcrumbJsonLd items={[{ name: 'Home', url: SITE_URL }, { name: TITLE, url: `${SITE_URL}${PATH}` }]} />
       <MarketingHeader />
       <main className="mx-auto max-w-3xl px-6 py-16">
-        <div className="mb-8 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400">
-          <strong>Draft.</strong> This page was generated as a starting point and has not been reviewed by counsel.
-          Review and adjust before treating it as final.
-        </div>
-
         <h1 className="font-display text-3xl font-bold tracking-tight">{TITLE}</h1>
         <p className="mt-1 text-sm text-muted-foreground">Last updated: {LAST_UPDATED}</p>
 
         <div className="prose prose-sm mt-8 max-w-none text-foreground [&_h2]:font-display [&_h2]:text-lg [&_h2]:font-bold [&_h2]:tracking-tight [&_h2]:mt-8 [&_p]:mt-3 [&_p]:leading-relaxed [&_p]:text-muted-foreground [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-5 [&_li]:mt-1 [&_li]:text-muted-foreground">
           <h2>Who we are</h2>
           <p>
-            Venturelyx (&ldquo;Venturelyx,&rdquo; &ldquo;we&rdquo;) is a growth platform for local service
-            businesses, based in {BASED_IN}. These terms govern your use of venturelyx.com and the
-            Venturelyx application, including the Free Growth Scan and any business account you create
-            with us. By using either, you agree to these terms and to our{' '}
+            Venturelyx (&ldquo;Venturelyx,&rdquo; &ldquo;we&rdquo;) is headquartered in Florida and is a
+            growth platform for service businesses across the United States. These terms govern your use
+            of venturelyx.com and the Venturelyx application, including the Free Growth Scan and any
+            business account you create with us. By using either, you agree to these terms and to our{' '}
             <Link href="/privacy" className="underline">Privacy Policy</Link>.
           </p>
 
@@ -124,8 +114,9 @@ export default function TermsOfServicePage() {
 
           <h2>Governing law</h2>
           <p>
-            These terms are governed by the laws of the State of Florida, without regard to its conflict-of-laws
-            rules.
+            These terms are governed by the laws of the State of Florida, without regard to its
+            conflict-of-laws rules. This governs how disputes between us are resolved &mdash; it
+            doesn&rsquo;t limit who we serve, which is service businesses across the United States.
           </p>
 
           <h2>Changes to these terms</h2>
