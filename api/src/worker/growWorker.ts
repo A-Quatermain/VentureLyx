@@ -47,6 +47,7 @@ import { wrapClickableLinks } from '../lib/growClickTracking.js';
 import type { Querier } from '../lib/db.js';
 import { claimJob, finishJob, reapStalledJobs } from '../lib/jobQueue.js';
 import { runDataExport } from '../lib/orgDataExport.js';
+import { sendAppointmentReminder } from '../lib/appointments.js';
 
 const log = pino({ level: process.env.LOG_LEVEL ?? 'info' });
 
@@ -80,11 +81,13 @@ const MAX_ATTEMPTS = 3;
 // Generic job_queue consumer pass, unrelated to Grow itself — this is the
 // first Node consumer of job_queue (lib/jobQueue.ts's own header has the
 // story), riding along in this always-running container rather than
-// standing up a whole new worker image for one occasional job kind. Only
-// 'org.data_export' today (Settings > Data > Export all data); a future
-// job kind that fits the same "small, occasional, per-org" shape can be
-// added to JOB_KINDS without a new container either.
-const JOB_KINDS = ['org.data_export'];
+// standing up a whole new worker image for one occasional job kind.
+// 'org.data_export' (Settings > Data > Export all data) and
+// 'appointment.reminder_24h' (Part 3 of the 2026-12-22 brief, lib/
+// appointments.ts's enqueueReminder) both fit the same "small, occasional,
+// per-org" shape; a future job kind that fits it too can be added to
+// JOB_KINDS without a new container either.
+const JOB_KINDS = ['org.data_export', 'appointment.reminder_24h'];
 const JOB_POLL_MS = Number(process.env.GROW_JOB_POLL_MS ?? 15_000);
 const JOB_REAP_INTERVAL_MS = Number(process.env.GROW_JOB_REAP_INTERVAL_MS ?? 10 * 60_000);
 const WORKER_ID = process.env.WORKER_ID ?? 'grow-worker-1';
@@ -632,6 +635,27 @@ async function runJob(job: Awaited<ReturnType<typeof claimJob>>): Promise<void> 
       const payload = job.payload as { export_id?: string };
       if (!job.org_id || !payload.export_id) throw new Error('org.data_export job missing org_id or export_id');
       await runDataExport(job.org_id, payload.export_id);
+    } else if (job.kind === 'appointment.reminder_24h') {
+      const payload = job.payload as { appointment_id?: string };
+      if (!job.org_id || !payload.appointment_id) {
+        throw new Error('appointment.reminder_24h job missing org_id or appointment_id');
+      }
+      await withTenant({ orgId: job.org_id, userId: null, isStaff: false }, async (q) => {
+        // Re-check live status at send time, not just at enqueue time — a
+        // cancellation that raced the reminder job's own cancelReminder()
+        // DELETE (job already claimed/running) must still not send.
+        const appointment = await q.one<{
+          id: string; appointment_type_id: string | null; party_id: string; title: string;
+          notes: string | null; starts_at: Date; ends_at: Date; status: string; source: string; ics_uid: string;
+        }>(
+          `SELECT id, appointment_type_id, party_id, title, notes, starts_at, ends_at, status, source, ics_uid
+             FROM appointments WHERE id = $1 AND org_id = $2`,
+          [payload.appointment_id, job.org_id],
+        );
+        if (appointment && appointment.status === 'scheduled') {
+          await sendAppointmentReminder(q, job.org_id!, appointment);
+        }
+      });
     }
     await finishJob(job.id, null);
   } catch (err) {

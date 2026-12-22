@@ -334,3 +334,60 @@ export function uptimeRecoveredEmail(target: string): RenderedEmail {
     text: `${target} is back up.`,
   };
 }
+
+// The three appointment emails below all interpolate a booker's own
+// name/notes — a stranger's form submission, same trust level as the lead
+// templates above — so every dynamic field runs through escapeHtml.
+function formatWhen(startsAt: Date, timezone: string): string {
+  return startsAt.toLocaleString('en-US', {
+    weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', timeZone: timezone, timeZoneName: 'short',
+  });
+}
+
+export function appointmentConfirmationEmail(input: {
+  orgName: string; title: string; startsAt: Date; timezone: string; notes: string | null;
+}): RenderedEmail {
+  const when = formatWhen(input.startsAt, input.timezone);
+  return {
+    subject: `Confirmed: ${input.title} with ${input.orgName}`,
+    html: layout(`
+      <p>Your appointment with <strong>${escapeHtml(input.orgName)}</strong> is confirmed.</p>
+      <p style="font-size:17px;font-weight:600;margin:16px 0 4px;">${escapeHtml(input.title)}</p>
+      <p style="color:#374151;margin:0 0 16px;">${when}</p>
+      ${input.notes ? `<p style="color:#6b7280;font-size:13px;">${escapeHtml(input.notes)}</p>` : ''}
+      <p style="color:#6b7280;font-size:13px;">A calendar invite is attached. We'll send a reminder 24 hours before.</p>
+    `),
+    text: `Your appointment with ${input.orgName} is confirmed.\n\n${input.title}\n${when}\n\n` +
+      `${input.notes ? input.notes + '\n\n' : ''}A calendar invite is attached. We'll send a reminder 24 hours before.`,
+  };
+}
+
+export function appointmentReminderEmail(input: {
+  orgName: string; title: string; startsAt: Date; timezone: string;
+}): RenderedEmail {
+  const when = formatWhen(input.startsAt, input.timezone);
+  return {
+    subject: `Reminder: ${input.title} tomorrow with ${input.orgName}`,
+    html: layout(`
+      <p>This is a reminder of your upcoming appointment with <strong>${escapeHtml(input.orgName)}</strong>.</p>
+      <p style="font-size:17px;font-weight:600;margin:16px 0 4px;">${escapeHtml(input.title)}</p>
+      <p style="color:#374151;margin:0;">${when}</p>
+    `),
+    text: `Reminder: your appointment with ${input.orgName} is coming up.\n\n${input.title}\n${when}`,
+  };
+}
+
+export function appointmentCancelledEmail(input: {
+  orgName: string; title: string; startsAt: Date; timezone: string;
+}): RenderedEmail {
+  const when = formatWhen(input.startsAt, input.timezone);
+  return {
+    subject: `Cancelled: ${input.title} with ${input.orgName}`,
+    html: layout(`
+      <p>Your appointment with <strong>${escapeHtml(input.orgName)}</strong> has been cancelled.</p>
+      <p style="color:#374151;margin:0;">${escapeHtml(input.title)} — ${when}</p>
+    `),
+    text: `Your appointment with ${input.orgName} has been cancelled.\n\n${input.title} — ${when}`,
+  };
+}

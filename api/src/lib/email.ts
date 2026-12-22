@@ -96,7 +96,8 @@ export type EmailTemplate =
   | 'build_action' | 'build_digest'
   | 'data_export_ready' | 'data_export_failed'
   | 'org_deletion_scheduled' | 'org_restored' | 'account_deleted'
-  | 'uptime_down' | 'uptime_recovered';
+  | 'uptime_down' | 'uptime_recovered'
+  | 'appointment_confirmation' | 'appointment_reminder' | 'appointment_cancelled';
 
 export interface SendEmailInput {
   to: string;
@@ -111,6 +112,10 @@ export interface SendEmailInput {
   // platform sender — replyTo is what makes a lead's reply actually land
   // in the owner's own inbox instead of a no-reply address.
   replyTo?: string | null;
+  // Appointment confirmation/reminder emails attach a .ics invite — every
+  // other template leaves this unset, so nodemailer's own `attachments`
+  // default (none) applies unchanged for them.
+  attachments?: { filename: string; content: string; contentType: string }[];
 }
 
 export interface SendEmailResult {
@@ -137,6 +142,7 @@ export async function sendEmail(q: Querier, input: SendEmailInput): Promise<Send
       subject: input.subject,
       html: input.html,
       text: input.text,
+      attachments: input.attachments,
     });
     await logEmail(q, input, 'sent', info.messageId || null, null);
     return { ok: true };

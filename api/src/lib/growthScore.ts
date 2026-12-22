@@ -56,6 +56,15 @@ export interface GrowthScoreInputs {
   medianResponseMinutes: number | null;
   leadsRespondedIn30d: number;
   leadsWaitingOver15m: number;
+
+  // Show rate (Operate, Part 3 appointments) — trailing 90 days (wider
+  // than the 30-day windows above since a small org's appointment volume
+  // is naturally lower than its lead volume). showedOrNoShow90d is the
+  // denominator (resolved appointments only — 'scheduled' and
+  // 'cancelled' are excluded, same "don't score what hasn't happened
+  // yet" rule leadResponse's own backlog metric follows).
+  showedOrNoShow90d: number;
+  showed90d: number;
 }
 
 export interface GrowthScoreResult {
@@ -64,6 +73,7 @@ export interface GrowthScoreResult {
   reputation: number | null;   // null only when the Reviews module itself is disabled
   sales: number | null;        // null only when the Operate module itself is disabled
   leadResponse: number | null; // null only when the Operate module itself is disabled
+  showRate: number | null;     // null only when the Operate module itself is disabled
 }
 
 interface WeightedPart { weight: number; value: number }
@@ -167,12 +177,31 @@ export function computeGrowthScore(inputs: GrowthScoreInputs): GrowthScoreResult
     leadResponseHasData = inputs.newLeads30d > 0;
   }
 
+  // --- Show rate: of appointments that happened, how many showed ----------
+  // Gated on the same Operate module — appointments ships as a feature of
+  // Operate, not a separately toggleable module (see routes/appointments.ts's
+  // own header).
+  let showRate: number | null = null;
+  let showRateHasData = false;
+  if (includeSales) {
+    showRate = inputs.showedOrNoShow90d > 0
+      ? (inputs.showed90d / inputs.showedOrNoShow90d) * 100
+      : null;
+    showRateHasData = inputs.showedOrNoShow90d > 0;
+  }
+
   // --- Composite -----------------------------------------------------------
   const compositeParts: WeightedPart[] = [];
   if (visibility != null) compositeParts.push({ weight: 0.25, value: visibility });
   if (reputation != null) compositeParts.push({ weight: 0.25, value: reputation });
   if (sales != null) compositeParts.push({ weight: 0.30, value: sales });
   if (leadResponse != null) compositeParts.push({ weight: 0.20, value: leadResponse });
+  // Weight is on top of (not carved out of) the other four, same as every
+  // module-gated weight here — weightedAvg renormalizes by whatever
+  // weights actually end up present, so an org with no appointment
+  // history yet (showRate null) sees the other four exactly as before,
+  // unchanged by this field's addition.
+  if (showRate != null) compositeParts.push({ weight: 0.15, value: showRate });
 
   // Not "every included dimension happens to compute to a low number" —
   // specifically whether there's any real underlying signal (a scan ever
@@ -180,13 +209,15 @@ export function computeGrowthScore(inputs: GrowthScoreInputs): GrowthScoreResult
   // in an included dimension. An enabled-but-never-touched module still
   // produces a real (low) sub-score above; this is only about whether the
   // composite is worth showing as a number at all versus "—".
-  const hasAnyData = visibilityHasData || reputationHasData || salesHasData || leadResponseHasData;
+  const hasAnyData = visibilityHasData || reputationHasData || salesHasData
+    || leadResponseHasData || showRateHasData;
   const compositeRaw = hasAnyData ? weightedAvg(compositeParts) : null;
 
   return {
     score: compositeRaw != null ? Math.round(compositeRaw) : null,
     visibility: visibility != null ? Math.round(visibility) : null,
     reputation: reputation != null ? Math.round(reputation) : null,
+    showRate: showRate != null ? Math.round(showRate) : null,
     sales: sales != null ? Math.round(sales) : null,
     leadResponse: leadResponse != null ? Math.round(leadResponse) : null,
   };

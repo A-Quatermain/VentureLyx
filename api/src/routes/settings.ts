@@ -344,6 +344,45 @@ export default async function settingsRoutes(app: FastifyInstance) {
     });
   });
 
+  // ---- Appointments: service area notes shown on the public booking page
+  // (Part 3 of the 2026-12-22 brief) — business hours and appointment
+  // types have their own full CRUD in routes/appointments.ts; this one
+  // free-text field is simple enough to live here instead, same org.
+  // settings JSONB pattern as leads/reviews above.
+  app.get('/settings/appointments', { preHandler: moduleGate('operate', false) }, async (req) => {
+    req.requireRole('admin');
+    return req.db(async (q) => {
+      const row = await q.one<{ settings: Record<string, unknown> | null }>(
+        `SELECT settings FROM organizations WHERE id = app.current_org()`,
+      );
+      return { serviceAreaNotes: (row?.settings?.appointment_service_area_notes as string | undefined) ?? null };
+    });
+  });
+
+  const appointmentSettingsInput = z.object({ serviceAreaNotes: z.string().trim().max(1000).nullable() });
+
+  app.put('/settings/appointments', { preHandler: moduleGate('operate', false) }, async (req) => {
+    req.requireRole('admin');
+    const sess = req.requireAuth();
+    const { serviceAreaNotes } = appointmentSettingsInput.parse(req.body);
+
+    return req.db(async (q) => {
+      const current = await q.one<{ settings: Record<string, unknown> | null }>(
+        `SELECT settings FROM organizations WHERE id = app.current_org()`,
+      );
+      const merged = {
+        ...(current?.settings ?? {}),
+        appointment_service_area_notes: serviceAreaNotes && serviceAreaNotes.length > 0 ? serviceAreaNotes : null,
+      };
+      await q.exec(`UPDATE organizations SET settings = $1 WHERE id = app.current_org()`, [JSON.stringify(merged)]);
+      await audit(q, {
+        orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'settings.appointments.update', ip: req.ip,
+        diff: { serviceAreaNotes },
+      });
+      return { ok: true };
+    });
+  });
+
   // ---- Reviews: Google review link (phase 1 — see docs/help/modules/
   // get-more-google-reviews.md) ------------------------------------------
   app.get('/settings/reviews', { preHandler: moduleGate('reviews', false) }, async (req) => {

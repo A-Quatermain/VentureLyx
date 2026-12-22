@@ -146,6 +146,7 @@ export interface GrowthScoreBreakdown {
   reputation: number | null;
   sales: number | null;
   leadResponse: number | null;
+  showRate: number | null;
 }
 
 export interface SummaryResponse {
@@ -168,6 +169,39 @@ export interface SummaryResponse {
   // "Ask for a review" Next Best Action — same client-side-built-string
   // pattern as leadResponse above.
   reviewOps: { completedJobsNoRequest: number };
+  // "N no-shows this week — follow up" Next Best Action, same pattern.
+  appointmentOps: { noShows7d: number };
+}
+
+// Appointments & booking (Part 3) ------------------------------------------
+
+export interface BusinessHourEntry {
+  day_of_week: number;
+  opens_at: string | null;
+  closes_at: string | null;
+}
+
+export interface AppointmentType {
+  id: string;
+  name: string;
+  duration_minutes: number;
+  buffer_minutes: number;
+  active: boolean;
+}
+
+export interface Appointment {
+  id: string;
+  title: string;
+  notes: string | null;
+  starts_at: string;
+  ends_at: string;
+  status: 'scheduled' | 'showed' | 'no_show' | 'cancelled';
+  source: 'owner' | 'public_booking';
+  type_name: string | null;
+  party_id: string;
+  party_name: string;
+  party_email: string | null;
+  party_phone: string | null;
 }
 
 export interface RevenueTrendPoint {

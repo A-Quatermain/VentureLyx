@@ -134,6 +134,7 @@ export default async function dataRoutes(app: FastifyInstance) {
       const [
         org, money, opportunities, seo, leads, leadResponseStats, work, pipeline, reputation,
         completedJobsNoRequest, expenses, pipelineFunnel, marketTargets, gbp, salesSignals,
+        appointmentStats,
       ] = await Promise.all([
         q.one<{ name: string; vertical: string | null; modules: Record<string, boolean> | null }>(
           `SELECT name, vertical, modules FROM organizations WHERE id = app.current_org()`,
@@ -322,6 +323,20 @@ export default async function dataRoutes(app: FastifyInstance) {
              (SELECT COALESCE(sum(total), 0) FROM invoices)::text AS invoiced,
              (SELECT COALESCE(sum(amount_paid), 0) FROM invoices)::text AS paid`,
         ),
+
+        // Show rate (Growth Score) + the no-shows Next Best Action below —
+        // same "trailing N days, resolved appointments only" rule as the
+        // growthScore.ts comment on showedOrNoShow90d explains.
+        q.one<{ showed_90d: number; resolved_90d: number; no_shows_7d: number }>(
+          `SELECT
+             count(*) FILTER (WHERE status = 'showed'
+               AND starts_at >= now() - interval '90 days')::int AS showed_90d,
+             count(*) FILTER (WHERE status IN ('showed','no_show')
+               AND starts_at >= now() - interval '90 days')::int AS resolved_90d,
+             count(*) FILTER (WHERE status = 'no_show'
+               AND starts_at >= now() - interval '7 days')::int AS no_shows_7d
+             FROM appointments`,
+        ),
       ]);
 
       const growthScore = computeGrowthScore({
@@ -345,6 +360,8 @@ export default async function dataRoutes(app: FastifyInstance) {
           ? Number(leadResponseStats.median_minutes) : null,
         leadsRespondedIn30d: leadResponseStats?.responded_30d ?? 0,
         leadsWaitingOver15m: leadResponseStats?.waiting_over_15m ?? 0,
+        showedOrNoShow90d: appointmentStats?.resolved_90d ?? 0,
+        showed90d: appointmentStats?.showed_90d ?? 0,
       });
 
       // Revenue by acquisition channel — the claim no single-purpose tool can make.
@@ -371,6 +388,9 @@ export default async function dataRoutes(app: FastifyInstance) {
         // leadResponse's own two — reviews.unreplied is review_count -
         // replied, computed in the UI rather than a third raw number here.
         reviewOps: { completedJobsNoRequest: completedJobsNoRequest?.count ?? 0 },
+        // "N no-shows this week — follow up" Next Best Action, same
+        // client-side-built pattern as reviewOps/leadResponse above.
+        appointmentOps: { noShows7d: appointmentStats?.no_shows_7d ?? 0 },
       };
     });
   });

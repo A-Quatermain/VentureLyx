@@ -705,7 +705,7 @@ async function buildMetricExplanationPrompt(
   // growth_score: never snapshotted historically, so explain the current
   // breakdown's drivers rather than a fabricated delta — same inputs
   // /command/summary's own computeGrowthScore() call uses.
-  const [seo, marketTargets, gbp, reputation, money, salesSignals, leadResponseStats] = await Promise.all([
+  const [seo, marketTargets, gbp, reputation, money, salesSignals, leadResponseStats, appointmentStats] = await Promise.all([
     q.one<{ health: number | null }>(
       `SELECT sc.health FROM seo_scores sc JOIN seo_sites s ON s.id = sc.site_id
         WHERE s.is_primary ORDER BY sc.computed_at DESC LIMIT 1`,
@@ -758,6 +758,14 @@ async function buildMetricExplanationPrompt(
              AND first_seen_at >= now() - interval '30 days'
              AND first_seen_at < now() - interval '15 minutes')::int AS waiting_over_15m`,
     ),
+    // Same show-rate window/logic as /command/summary's own query.
+    q.one<{ showed_90d: number; resolved_90d: number }>(
+      `SELECT
+         count(*) FILTER (WHERE status = 'showed' AND starts_at >= now() - interval '90 days')::int AS showed_90d,
+         count(*) FILTER (WHERE status IN ('showed','no_show')
+           AND starts_at >= now() - interval '90 days')::int AS resolved_90d
+         FROM appointments`,
+    ),
   ]);
 
   const growthScore = computeGrowthScore({
@@ -780,13 +788,16 @@ async function buildMetricExplanationPrompt(
     medianResponseMinutes: leadResponseStats?.median_minutes != null ? Number(leadResponseStats.median_minutes) : null,
     leadsRespondedIn30d: leadResponseStats?.responded_30d ?? 0,
     leadsWaitingOver15m: leadResponseStats?.waiting_over_15m ?? 0,
+    showedOrNoShow90d: appointmentStats?.resolved_90d ?? 0,
+    showed90d: appointmentStats?.showed_90d ?? 0,
   });
   if (growthScore.score === null) return null;
 
   const user =
     `Growth Score: ${growthScore.score}/100, made of Visibility ${growthScore.visibility ?? 'n/a (module off)'}, ` +
     `Reputation ${growthScore.reputation ?? 'n/a (module off)'}, Sales ${growthScore.sales ?? 'n/a (module off)'}, ` +
-    `Lead response ${growthScore.leadResponse ?? 'n/a (module off)'}. ` +
+    `Lead response ${growthScore.leadResponse ?? 'n/a (module off)'}, ` +
+    `Show rate ${growthScore.showRate ?? 'n/a (module off)'}. ` +
     `Supporting numbers — SEO health: ${seo?.health ?? 'no scan yet'}; keyword coverage: ` +
     `${marketTargets?.in_top20 ?? 0}/${marketTargets?.total ?? 0} in top 20; Google Business connected: ` +
     `${gbp?.connected ? 'yes' : 'no'}; reviews: ${reputation?.review_count ?? 0} total ` +

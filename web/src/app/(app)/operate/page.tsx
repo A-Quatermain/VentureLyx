@@ -60,6 +60,9 @@ export default function OperatePage() {
             <Link href="/operate/invoices" className="text-sm font-medium text-primary hover:underline">
               Invoices →
             </Link>
+            <Link href="/operate/appointments" className="text-sm font-medium text-primary hover:underline">
+              Appointments →
+            </Link>
             <Link href="/operate/catalog" className="text-sm font-medium text-primary hover:underline">
               Catalog →
             </Link>

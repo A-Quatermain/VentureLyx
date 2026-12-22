@@ -102,7 +102,7 @@ function GrowthScoreMetric({
 }) {
   const [expanded, setExpanded] = useState(false);
   const hasScore = growthScore.score != null;
-  const breakdown = `Visibility ${growthScore.visibility ?? '—'} · Reputation ${growthScore.reputation ?? '—'} · Sales ${growthScore.sales ?? '—'} · Lead response ${growthScore.leadResponse ?? '—'}`;
+  const breakdown = `Visibility ${growthScore.visibility ?? '—'} · Reputation ${growthScore.reputation ?? '—'} · Sales ${growthScore.sales ?? '—'} · Lead response ${growthScore.leadResponse ?? '—'} · Show rate ${growthScore.showRate ?? '—'}`;
 
   return (
     <StaggerItem>
@@ -241,6 +241,24 @@ function reviewActions(
   return actions;
 }
 
+// Part 3 appointments' one Next Best Action — same client-side-built
+// pattern as leadResponseActions/reviewActions above.
+function appointmentActions(appointmentOps: SummaryResponse['appointmentOps']): Action[] {
+  const actions: Action[] = [];
+  if (appointmentOps.noShows7d > 0) {
+    const n = appointmentOps.noShows7d;
+    actions.push({
+      kind: 'lead_response',
+      id: 'no_shows',
+      title: `${n} no-show${n === 1 ? '' : 's'} this week — follow up`,
+      detail: 'A missed appointment is still a warm lead — reach out to reschedule.',
+      module: 'operate/appointments',
+      priority: 'medium',
+    });
+  }
+  return actions;
+}
+
 const INSIGHT_LABEL: Record<InsightMetric, string> = {
   revenue: 'Revenue', leads: 'New Leads', customers: 'Customers', jobs: 'Jobs',
   expenses: 'Expenses', reviews: 'Reviews', seo: 'SEO Score', growth_score: 'Growth Score',
@@ -274,9 +292,11 @@ export default function CommandCenter() {
   // Same "absent key means disabled" rule the tiles below use — an org
   // without Reviews on shouldn't see review-shaped Next Best Actions.
   const reviewsOn = summary.org.modules?.reviews === true;
+  const operateOn = summary.org.modules?.operate === true;
   const actions = [
     ...leadResponseActions(summary.leadResponse),
     ...(reviewsOn ? reviewActions(summary.reputation, summary.reviewOps) : []),
+    ...(operateOn ? appointmentActions(summary.appointmentOps) : []),
     ...toActions(summary.opportunities, signals ?? []),
   ]
     .sort((a, b) => RANK_ORDER[a.priority] - RANK_ORDER[b.priority])
