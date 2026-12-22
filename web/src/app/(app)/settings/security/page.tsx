@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { mutate } from 'swr';
-import { ArrowLeft, ShieldCheck } from '@phosphor-icons/react';
+import { ArrowLeft, ShieldCheck, Trash } from '@phosphor-icons/react';
 import { useApi } from '@/lib/useApi';
 import { apiFetch, ApiError } from '@/lib/api';
 import type { MeResponse, MfaSetupResponse, MfaConfirmResponse } from '@/lib/types';
@@ -27,6 +27,7 @@ export default function SecurityPage() {
       />
       <div className="flex max-w-3xl flex-col gap-6">
         {mfaEnabled === undefined ? null : mfaEnabled ? <DisableMfaCard /> : <SetUpMfaCard />}
+        <DeleteAccountCard mfaEnabled={mfaEnabled} />
       </div>
     </div>
   );
@@ -193,6 +194,81 @@ function DisableMfaCard() {
           <div className="flex items-center gap-2">
             <Button variant="attention" onClick={onDisable} disabled={busy || !password || !code.trim()}>
               {busy ? 'Disabling…' : 'Disable'}
+            </Button>
+            <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function DeleteAccountCard({ mfaEnabled }: { mfaEnabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onDelete() {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch('/auth/delete-account', {
+        method: 'POST',
+        body: JSON.stringify({ password, code: code.trim() || undefined }),
+      });
+      window.location.href = '/sign-in';
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete your account.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center gap-2">
+        <Trash size={18} className="text-destructive" />
+        <p className="font-display text-lg font-bold tracking-tight">Delete my account</p>
+      </div>
+      <p className="mb-4 text-xs text-muted-foreground">
+        Removes your personal login and profile. Any business you&rsquo;re part of keeps its own data —
+        this only removes your own access to it.
+      </p>
+
+      {!open ? (
+        <Button variant="ghost" onClick={() => setOpen(true)} className="text-destructive">
+          Delete my account
+        </Button>
+      ) : (
+        <div className="flex flex-col gap-2 rounded-lg border border-border p-3">
+          <p className="text-sm font-medium">
+            Confirm your password{mfaEnabled ? ' and a current code (or a recovery code)' : ''} to delete your
+            account. This can&rsquo;t be undone.
+          </p>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Password"
+            className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+          />
+          {mfaEnabled && (
+            <input
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="123456 or recovery code"
+              className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+            />
+          )}
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="flex items-center gap-2">
+            <Button
+              variant="attention"
+              onClick={onDelete}
+              disabled={busy || !password || (!!mfaEnabled && !code.trim())}
+            >
+              {busy ? 'Deleting…' : 'Permanently delete my account'}
             </Button>
             <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
           </div>

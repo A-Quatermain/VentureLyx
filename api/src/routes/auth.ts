@@ -18,7 +18,7 @@ import {
 import { slugify } from '../lib/slug.js';
 import { HttpError, isSignupsPaused } from '../plugins/context.js';
 import { sendEmail } from '../lib/email.js';
-import { passwordResetEmail, emailVerificationEmail, orgInviteEmail } from '../lib/emailTemplates.js';
+import { passwordResetEmail, emailVerificationEmail, orgInviteEmail, accountDeletedEmail } from '../lib/emailTemplates.js';
 
 const LOCK_AFTER = 8;
 const LOCK_MINUTES = 15;
@@ -527,6 +527,90 @@ export default async function authRoutes(app: FastifyInstance) {
       );
       await audit(q, { orgId: sess.org_id, actorUser: sess.user_id, action: 'auth.mfa_disabled', ip: req.ip });
     });
+    return { ok: true };
+  });
+
+  // ---- delete my account (member-level, Part 1 of the 2026-12-22
+  // data-export/account-deletion brief) -----------------------------------
+  // Removes the user; org data they didn't own stays, owned by the org —
+  // a deliberately separate, much softer action than the owner-level
+  // "Delete organization" (routes/orgData.ts), which this never touches.
+  app.post('/auth/delete-account', async (req, reply) => {
+    const sess = req.requireAuth();
+    const body = z.object({ password: z.string().min(1), code: z.string().min(6).max(12).optional() }).parse(req.body);
+
+    const row = await withPlatform((q) =>
+      q.one<{
+        password_hash: string | null; full_name: string;
+        totp_secret_enc: Buffer | null; totp_secret_iv: Buffer | null; totp_secret_tag: Buffer | null;
+        recovery_codes_enc: Buffer | null; totp_enabled_at: string | null;
+      }>(
+        `SELECT password_hash, full_name, totp_secret_enc, totp_secret_iv, totp_secret_tag,
+                recovery_codes_enc, totp_enabled_at
+           FROM users WHERE id = $1`,
+        [sess.user_id],
+      ),
+    );
+    if (!(await verifyPassword(row?.password_hash ?? null, body.password))) {
+      throw new HttpError(401, 'Current password is incorrect', 'bad_credentials');
+    }
+    if (row?.totp_enabled_at) {
+      if (!body.code) throw new HttpError(400, 'Enter your two-factor code to confirm.', 'mfa_required');
+      const looksLikeTotp = /^\d{6,12}$/.test(body.code.trim());
+      const secret = row.totp_secret_enc && row.totp_secret_iv && row.totp_secret_tag
+        ? decryptSecret(row.totp_secret_enc, row.totp_secret_iv, row.totp_secret_tag) : null;
+      const totpOk = !!secret && looksLikeTotp && verifyTotp(secret, sess.email, body.code);
+      const recoveryOk = !looksLikeTotp && consumeRecoveryCode(row.recovery_codes_enc, body.code) !== null;
+      if (!totpOk && !recoveryOk) throw new HttpError(401, 'That code is not right.', 'bad_code');
+    }
+
+    // Last-owner guard, checked for every org this user is a member of —
+    // deleting the account can't silently leave an org ownerless. The
+    // fix is on them: transfer ownership (routes/team.ts) or delete the
+    // org itself (routes/orgData.ts) first.
+    const soleOwnerOrgs = await withPlatform((q) =>
+      q.rows<{ name: string }>(
+        `SELECT o.name FROM memberships m
+           JOIN organizations o ON o.id = m.org_id
+          WHERE m.user_id = $1 AND m.role = 'owner' AND o.deleted_at IS NULL
+            AND (SELECT count(*) FROM memberships m2 WHERE m2.org_id = m.org_id AND m2.role = 'owner') = 1`,
+        [sess.user_id],
+      ),
+    );
+    if (soleOwnerOrgs.length > 0) {
+      throw new HttpError(
+        409,
+        `You're the only owner of ${soleOwnerOrgs.map((o) => o.name).join(', ')} — transfer ownership or delete the organization first.`,
+        'sole_owner',
+      );
+    }
+
+    // Sent to the real address before it's overwritten below.
+    const { subject, html, text } = accountDeletedEmail(row?.full_name ?? '');
+    await withPlatform((q) => sendEmail(q, { to: sess.email, subject, html, text, template: 'account_deleted', userId: sess.user_id }));
+
+    await withPlatform(async (q) => {
+      const orgIds = await q.rows<{ org_id: string }>(`SELECT org_id FROM memberships WHERE user_id = $1`, [sess.user_id]);
+      for (const { org_id } of orgIds) {
+        await audit(q, { orgId: org_id, actorUser: sess.user_id, action: 'auth.account_deleted', ip: req.ip });
+      }
+      await q.exec(`DELETE FROM memberships WHERE user_id = $1`, [sess.user_id]);
+      await q.exec(`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [sess.user_id]);
+      // Anonymized, not hard-deleted — same convention as organizations'
+      // own soft delete and every other deleted_at column in this app.
+      await q.exec(
+        `UPDATE users
+            SET email = 'deleted-' || id || '@deleted.venturelyx.invalid',
+                full_name = '', phone = NULL, avatar_url = NULL, password_hash = NULL,
+                totp_secret_enc = NULL, totp_secret_iv = NULL, totp_secret_tag = NULL,
+                totp_enabled_at = NULL, recovery_codes_enc = NULL, deleted_at = now()
+          WHERE id = $1`,
+        [sess.user_id],
+      );
+    });
+
+    reply.clearCookie(SESSION_COOKIE, { path: '/', domain: cookieOpts.domain });
+    reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };
   });
 

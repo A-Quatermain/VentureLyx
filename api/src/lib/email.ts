@@ -93,7 +93,9 @@ export type EmailTemplate =
   | 'billing_receipt' | 'billing_payment_failed' | 'waitlist_confirmation'
   | 'growth_scan_report' | 'payment_link' | 'onboarding_welcome' | 'smtp_test'
   | 'lead_owner_alert' | 'lead_auto_reply' | 'review_request'
-  | 'build_action' | 'build_digest';
+  | 'build_action' | 'build_digest'
+  | 'data_export_ready' | 'data_export_failed'
+  | 'org_deletion_scheduled' | 'org_restored' | 'account_deleted';
 
 export interface SendEmailInput {
   to: string;

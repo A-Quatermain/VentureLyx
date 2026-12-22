@@ -70,10 +70,15 @@ export default function TermsOfServicePage() {
           <h2>Your data</h2>
           <p>
             Data you or your customers put into Venturelyx — leads, jobs, contacts, reviews, and everything
-            else in your account — is yours. You can export or delete it at any time from Settings. We
-            don&rsquo;t share one business&rsquo;s account data with another, and we don&rsquo;t sell it.
-            See our <Link href="/privacy" className="underline">Privacy Policy</Link> for how we handle
-            personal information more broadly.
+            else in your account — is yours. You can export it at any time from Settings. Deleting your
+            organization cancels any active subscription immediately, signs your team out, and keeps your
+            data for a 30-day grace period during which you can restore it in full; after that, it&rsquo;s
+            permanently and irreversibly deleted. Deleting your own login instead of the whole
+            organization — also available from Settings — removes your access but leaves the
+            organization&rsquo;s data untouched. We don&rsquo;t share one business&rsquo;s account data
+            with another, and we don&rsquo;t sell it. See our{' '}
+            <Link href="/privacy" className="underline">Privacy Policy</Link> for how we handle personal
+            information more broadly.
           </p>
 
           <h2>AI features</h2>

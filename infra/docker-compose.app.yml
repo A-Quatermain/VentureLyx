@@ -89,6 +89,18 @@ services:
       # the vx-redis container (docker-compose.data.yml) already listens
       # on; constructed here rather than requiring a second .env var.
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      # lib/objectStore.ts — first app-code consumer of the vx-minio
+      # container (docker-compose.data.yml), which has run since before
+      # any code talked to it. Root credentials, not a scoped IAM user —
+      # that file's own header explains why that's an acceptable
+      # trade-off here (port 9000 is never reachable outside the host).
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-}
+      # lib/orgDataExport.ts's emailed download link — built server-side,
+      # so it needs the API's own public URL, same reasoning
+      # GOOGLE_OAUTH_REDIRECT_URI's default already uses.
+      PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-https://api.venturelyx.com/v1}
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 20s

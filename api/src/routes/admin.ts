@@ -102,6 +102,7 @@ export default async function adminRoutes(app: FastifyInstance) {
     leadsource_quarterly_due: 2200, // fires ~every 90 days; +~3 day buffer
     sweep_locked_orgs: 26, // fires daily; +2h buffer past the usual 24
     disk_check: 26, // fires daily; +2h buffer past the usual 24
+    purge_deleted_orgs: 26, // fires daily; +2h buffer past the usual 24
   };
 
   app.get('/admin/cron-health', async (req, reply) => {
@@ -369,6 +370,39 @@ export default async function adminRoutes(app: FastifyInstance) {
         orphaned_user_ids: result.orphanedUserIds,
         stripe_customer_id: result.stripeCustomerId,
       };
+    });
+  });
+
+  // ---- Pending org deletions (owner-initiated soft delete, 30-day grace) ----
+  // Separate from the hard-delete route just above — these orgs are
+  // mid-grace-period (organizations.deleted_at set, not yet purged).
+  // api/src/scripts/purgeDeletedOrgs.ts hard-purges them past purge_at via
+  // the same deleteOrganization() the route above uses; staff can also
+  // force a restore here before that happens, e.g. a locked-out owner who
+  // lost the emailed restore link.
+  app.get('/admin/organizations/pending-deletions', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+    return withPlatform((q) =>
+      q.rows(
+        `SELECT id, name, slug, deleted_at, purge_at, delete_requested_by
+           FROM organizations WHERE deleted_at IS NOT NULL ORDER BY purge_at`,
+      ),
+    );
+  });
+
+  app.post('/admin/organizations/:id/restore', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+
+    return withPlatform(async (q) => {
+      const org = await q.one<{ id: string; name: string }>(
+        `UPDATE organizations SET deleted_at = NULL, purge_at = NULL, delete_requested_by = NULL
+          WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id, name`,
+        [id],
+      );
+      if (!org) return reply.callNotFound();
+      await auditAdmin(q, req, 'admin.organization.force_restore', { org_id: org.id, org_name: org.name });
+      return { ok: true, org_id: org.id, org_name: org.name };
     });
   });
 

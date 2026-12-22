@@ -20,6 +20,15 @@ export interface OrgProfile {
   stripe_synced?: boolean | null;
 }
 
+export interface OrgDataExport {
+  id: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  created_at: string;
+  finished_at: string | null;
+  expires_at: string | null;
+  error: string | null;
+}
+
 export type AIFeature =
   | 'seo_recommendations' | 'page_generation' | 'review_response'
   | 'next_best_action' | 'metric_explanation' | 'business_blueprint' | 'sequence_writing'

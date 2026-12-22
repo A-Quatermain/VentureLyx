@@ -118,6 +118,16 @@ services:
       # (docker-compose.app.yml), so an org without a BYO key still works.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # lib/jobQueue.ts's generic job_queue consumer pass (org.data_export
+      # today) rides along in this already-running container — see
+      # growWorker.ts's own header for why. Same MinIO/API-base vars as
+      # the api service (docker-compose.app.yml); WORKER_ID matches the
+      # other workers' naming convention (leadsource-worker-1, etc.).
+      WORKER_ID: grow-worker-1
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-}
+      PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-https://api.venturelyx.com/v1}
     depends_on:
       postgres:
         condition: service_healthy

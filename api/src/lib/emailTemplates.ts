@@ -254,3 +254,64 @@ export function buildDigestEmail(count: number, inboxUrl: string): RenderedEmail
     text: `Build has ${count} proposed ${plural} waiting in your Approval Inbox.\n\n${inboxUrl}\n\nNothing here has been sent — every one of these waits for your approval.`,
   };
 }
+
+export function dataExportReadyEmail(orgName: string, downloadUrl: string, expiresHours: number): RenderedEmail {
+  return {
+    subject: `Your ${orgName} data export is ready`,
+    html: layout(`
+      <p>The data export you requested for <strong>${orgName}</strong> is ready to download.</p>
+      ${button('Download export', downloadUrl)}
+      <p style="color:#6b7280;font-size:13px;">This link expires in ${expiresHours} hours and works once. If you didn't request this, you can ignore this email — nobody else can access your data without a Venturelyx login.</p>
+    `),
+    text: `Your data export for ${orgName} is ready.\n\n${downloadUrl}\n\nThis link expires in ${expiresHours} hours and works once.`,
+  };
+}
+
+export function dataExportFailedEmail(orgName: string): RenderedEmail {
+  return {
+    subject: `Your ${orgName} data export failed`,
+    html: layout(`
+      <p>The data export you requested for <strong>${orgName}</strong> couldn't be completed. Nothing was lost — your data is untouched. Try again from Settings, and contact support if it keeps failing.</p>
+    `),
+    text: `Your data export for ${orgName} couldn't be completed. Nothing was lost — your data is untouched. Try again from Settings.`,
+  };
+}
+
+export function orgDeletionScheduledEmail(
+  orgName: string, purgeDate: string, restoreUrl: string,
+): RenderedEmail {
+  return {
+    subject: `${orgName} is scheduled for deletion`,
+    html: layout(`
+      <p><strong>${orgName}</strong> has been scheduled for deletion. You and your team have been signed out, and any Stripe subscription has been cancelled.</p>
+      <p>Everything is kept for <strong>30 days</strong> — until <strong>${purgeDate}</strong> — in case this was a mistake. After that, it's permanently and irreversibly deleted.</p>
+      ${button('Restore this organization', restoreUrl)}
+      <p style="color:#6b7280;font-size:13px;">This link works once, any time before ${purgeDate}. If you meant to delete this organization, you don't need to do anything else.</p>
+    `),
+    text: `${orgName} has been scheduled for deletion. You and your team have been signed out, and any Stripe subscription has been cancelled.\n\nEverything is kept until ${purgeDate} in case this was a mistake.\n\nRestore: ${restoreUrl}\n\nIf you meant to delete it, you don't need to do anything else.`,
+  };
+}
+
+export function orgRestoredEmail(orgName: string, loginUrl: string): RenderedEmail {
+  return {
+    subject: `${orgName} has been restored`,
+    html: layout(`
+      <p><strong>${orgName}</strong> is no longer scheduled for deletion — everything is back exactly as it was.</p>
+      ${button('Sign in', loginUrl)}
+      <p style="color:#6b7280;font-size:13px;">Everyone on your team was signed out when deletion was requested — you'll each need to sign in again. Note that any Stripe subscription was cancelled and does not resume automatically; you may need to resubscribe from Settings.</p>
+    `),
+    text: `${orgName} is no longer scheduled for deletion — everything is back exactly as it was.\n\n${loginUrl}\n\nEveryone on your team was signed out; you'll each need to sign in again. Any Stripe subscription was cancelled and does not resume automatically.`,
+  };
+}
+
+export function accountDeletedEmail(fullName: string): RenderedEmail {
+  return {
+    subject: `Your Venturelyx account has been deleted`,
+    html: layout(`
+      <p>Hi ${escapeHtml(fullName) || 'there'},</p>
+      <p>Your Venturelyx account has been deleted, as you requested. You've been signed out everywhere, and your login no longer works.</p>
+      <p style="color:#6b7280;font-size:13px;">Any business you were part of keeps its own data — only your personal account and access were removed. If you didn't request this, contact support immediately.</p>
+    `),
+    text: `Your Venturelyx account has been deleted, as you requested. You've been signed out everywhere.\n\nAny business you were part of keeps its own data — only your personal account and access were removed. If you didn't request this, contact support immediately.`,
+  };
+}

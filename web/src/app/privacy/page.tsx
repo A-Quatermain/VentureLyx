@@ -106,16 +106,21 @@ export default function PrivacyPolicyPage() {
 
         <h2>Your choices</h2>
         <p>
-          You can ask us what personal information we have about you, ask us to correct or delete it, or
-          opt out of marketing communications at any time by contacting us below. If you manage ad
-          preferences with Meta directly, their own tools let you control how your activity is used for
-          ads across the sites and apps you visit.
+          You can export everything in your business&rsquo;s account, delete your own login while leaving
+          the business&rsquo;s data in place, or delete the whole business, all self-service from Settings
+          &mdash; no need to contact us for any of these. You can also ask us what personal information we
+          have about you, ask us to correct or delete it, or opt out of marketing communications at any
+          time by contacting us below. If you manage ad preferences with Meta directly, their own tools let
+          you control how your activity is used for ads across the sites and apps you visit.
         </p>
 
         <h2>Data retention</h2>
         <p>
           We keep information for as long as needed to provide the service, comply with our legal
-          obligations, or resolve disputes, and delete or anonymize it afterward.
+          obligations, or resolve disputes, and delete or anonymize it afterward. Deleting your own login
+          anonymizes your personal details; business data you were never the sole owner of stays with that
+          business. Deleting a whole business is kept recoverable for 30 days in case it was a mistake,
+          then permanently and irreversibly purged.
         </p>
 
         <h2>Changes to this policy</h2>

@@ -45,6 +45,8 @@ import { classifyBounce, extractBounceCode } from '../lib/growBounceClassify.js'
 import { maybeAutoDraftFallback } from '../lib/growFallbackDraft.js';
 import { wrapClickableLinks } from '../lib/growClickTracking.js';
 import type { Querier } from '../lib/db.js';
+import { claimJob, finishJob, reapStalledJobs } from '../lib/jobQueue.js';
+import { runDataExport } from '../lib/orgDataExport.js';
 
 const log = pino({ level: process.env.LOG_LEVEL ?? 'info' });
 
@@ -74,6 +76,18 @@ const POLLER_INTERVAL_MS = Number(process.env.GROW_POLLER_INTERVAL_MS ?? 2 * 60_
 // regardless of how often this runs.
 const HEALTH_GATE_INTERVAL_MS = Number(process.env.GROW_HEALTH_GATE_INTERVAL_MS ?? 60 * 60_000);
 const MAX_ATTEMPTS = 3;
+
+// Generic job_queue consumer pass, unrelated to Grow itself — this is the
+// first Node consumer of job_queue (lib/jobQueue.ts's own header has the
+// story), riding along in this always-running container rather than
+// standing up a whole new worker image for one occasional job kind. Only
+// 'org.data_export' today (Settings > Data > Export all data); a future
+// job kind that fits the same "small, occasional, per-org" shape can be
+// added to JOB_KINDS without a new container either.
+const JOB_KINDS = ['org.data_export'];
+const JOB_POLL_MS = Number(process.env.GROW_JOB_POLL_MS ?? 15_000);
+const JOB_REAP_INTERVAL_MS = Number(process.env.GROW_JOB_REAP_INTERVAL_MS ?? 10 * 60_000);
+const WORKER_ID = process.env.WORKER_ID ?? 'grow-worker-1';
 
 // (o.modules->>'grow')::boolean IS DISTINCT FROM false — lib/moduleAccess.ts's
 // same "missing key defaults to enabled, only an explicit false disables"
@@ -611,10 +625,38 @@ async function runHealthGatePass(): Promise<void> {
   }
 }
 
+async function runJob(job: Awaited<ReturnType<typeof claimJob>>): Promise<void> {
+  if (!job) return;
+  try {
+    if (job.kind === 'org.data_export') {
+      const payload = job.payload as { export_id?: string };
+      if (!job.org_id || !payload.export_id) throw new Error('org.data_export job missing org_id or export_id');
+      await runDataExport(job.org_id, payload.export_id);
+    }
+    await finishJob(job.id, null);
+  } catch (err) {
+    log.error({ err, job }, 'job failed');
+    await finishJob(job.id, err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function runJobsPass(): Promise<void> {
+  // One at a time per tick is enough for this job's real volume (an
+  // owner clicking "Export all data" is not a high-frequency event) —
+  // simpler than a batch loop, and JOB_POLL_MS already keeps latency low.
+  const job = await claimJob(JOB_KINDS, WORKER_ID);
+  if (job) await runJob(job);
+}
+
+async function runJobReapPass(): Promise<void> {
+  await reapStalledJobs(JOB_KINDS);
+}
+
 let planning = false;
 let sending = false;
 let polling = false;
 let healthGating = false;
+let runningJobsPass = false;
 
 async function tickPlanner(): Promise<void> {
   if (planning) return;
@@ -644,6 +686,17 @@ async function tickHealthGate(): Promise<void> {
   finally { healthGating = false; }
 }
 
+async function tickJobsPass(): Promise<void> {
+  if (runningJobsPass) return;
+  runningJobsPass = true;
+  try { await runJobsPass(); } catch (err) { log.error({ err }, 'jobs pass failed'); }
+  finally { runningJobsPass = false; }
+}
+
+async function tickJobReapPass(): Promise<void> {
+  try { await runJobReapPass(); } catch (err) { log.error({ err }, 'job reap pass failed'); }
+}
+
 async function main(): Promise<void> {
   log.info(
     { PLANNER_INTERVAL_MS, SENDER_POLL_MS, SENDER_BATCH_SIZE, POLLER_INTERVAL_MS, HEALTH_GATE_INTERVAL_MS, GROW_BASE_URL },
@@ -654,11 +707,14 @@ async function main(): Promise<void> {
   await tickSender();
   await tickPoller();
   await tickHealthGate();
+  await tickJobsPass();
 
   const plannerTimer = setInterval(tickPlanner, PLANNER_INTERVAL_MS);
   const senderTimer = setInterval(tickSender, SENDER_POLL_MS);
   const pollerTimer = setInterval(tickPoller, POLLER_INTERVAL_MS);
   const healthGateTimer = setInterval(tickHealthGate, HEALTH_GATE_INTERVAL_MS);
+  const jobsTimer = setInterval(tickJobsPass, JOB_POLL_MS);
+  const jobReapTimer = setInterval(tickJobReapPass, JOB_REAP_INTERVAL_MS);
 
   let stopping = false;
   const stop = () => {
@@ -669,6 +725,8 @@ async function main(): Promise<void> {
     clearInterval(senderTimer);
     clearInterval(pollerTimer);
     clearInterval(healthGateTimer);
+    clearInterval(jobsTimer);
+    clearInterval(jobReapTimer);
     for (const t of transporters.values()) t.close();
     process.exit(0);
   };

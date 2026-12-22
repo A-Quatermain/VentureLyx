@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { mutate } from 'swr';
-import { Cpu, Key, ChartBar, CaretDown, MapPin, MagnifyingGlass, TrendUp, UploadSimple, ArrowRight, UsersThree, ShieldCheck, Star } from '@phosphor-icons/react';
+import { Cpu, Key, ChartBar, CaretDown, MapPin, MagnifyingGlass, TrendUp, UploadSimple, ArrowRight, UsersThree, ShieldCheck, Star, Database } from '@phosphor-icons/react';
 import { useApi, useRole, atLeast } from '@/lib/useApi';
 import { apiFetch, ApiError } from '@/lib/api';
 import { API_BASE } from '@/lib/config';
@@ -63,6 +63,7 @@ export default function SettingsPage() {
         <BusinessCard canEdit={canEdit} />
         <TeamLinkCard />
         <SecurityLinkCard />
+        <DataLinkCard />
         <CompanyMemoryLinkCard />
         <ImportDataCard />
         <ServiceAreaCard canEdit={canEdit} />
@@ -262,6 +263,25 @@ function SecurityLinkCard() {
         </div>
       </div>
       <Link href="/settings/security" className="flex items-center gap-1 whitespace-nowrap text-sm font-medium text-primary hover:underline">
+        Open <ArrowRight size={13} weight="bold" />
+      </Link>
+    </Card>
+  );
+}
+
+function DataLinkCard() {
+  return (
+    <Card className="flex items-center justify-between gap-4 p-6">
+      <div className="flex items-center gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+          <Database size={18} weight="duotone" className="text-primary" />
+        </div>
+        <div>
+          <p className="font-display text-lg font-bold tracking-tight">Data</p>
+          <p className="text-sm text-muted-foreground">Export everything in your account, or delete this organization.</p>
+        </div>
+      </div>
+      <Link href="/settings/data" className="flex items-center gap-1 whitespace-nowrap text-sm font-medium text-primary hover:underline">
         Open <ArrowRight size={13} weight="bold" />
       </Link>
     </Card>

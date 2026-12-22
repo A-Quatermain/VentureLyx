@@ -32,12 +32,20 @@ export interface DeleteOrgResult {
 /** Null return means "no such org" — the HTTP route maps that to
  *  reply.callNotFound(); a script caller just reports it directly.
  *  Throws HttpError for the slug-mismatch and active-subscription
- *  refusals, same as every other validation failure in this app. */
+ *  refusals, same as every other validation failure in this app.
+ *
+ *  Deliberately does NOT filter on deleted_at: this is also the final
+ *  hard-purge step for the owner-facing 30-day soft-delete grace period
+ *  (api/src/scripts/purgeDeletedOrgs.ts), whose entire job is to purge
+ *  orgs that already have deleted_at set. The staff admin route this was
+ *  pulled out of is the other caller — an org deleted there has never
+ *  had deleted_at touched at all, so this never changes that path's
+ *  behavior either way. */
 export async function deleteOrganization(
   q: Querier, orgId: string, confirmSlug: string, actor: DeleteOrgActor,
 ): Promise<DeleteOrgResult | null> {
   const org = await q.one<{ id: string; name: string; slug: string }>(
-    `SELECT id, name, slug FROM organizations WHERE id = $1 AND deleted_at IS NULL`,
+    `SELECT id, name, slug FROM organizations WHERE id = $1`,
     [orgId],
   );
   if (!org) return null;
