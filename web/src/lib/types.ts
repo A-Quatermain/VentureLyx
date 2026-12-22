@@ -1299,7 +1299,9 @@ export interface LeadSourceLeadsPage {
 }
 
 export interface LeadSourceFilters {
+  states: string[];
   counties: string[];
+  cities: string[];
   zips: string[];
   filing_types: string[];
   file_date_window_days: number;
@@ -1310,7 +1312,6 @@ export interface LeadSourceFilters {
 export interface LeadSourceSavedSearch extends LeadSourceFilters {
   id: string;
   name: string;
-  states: string[];
   created_at: string;
   updated_at: string;
 }
@@ -1318,6 +1319,7 @@ export interface LeadSourceSavedSearch extends LeadSourceFilters {
 export interface LeadSourceSearchResult {
   source: 'fl_sunbiz_cor' | 'fl_sunbiz_fic' | 'co_opendata' | 'ny_opendata' | 'ct_opendata' | 'pa_opendata';
   source_id: string;
+  state: string;
   business_name: string | null;
   business_type: string | null;
   principal_city: string | null;

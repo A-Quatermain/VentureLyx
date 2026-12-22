@@ -95,7 +95,8 @@ function ChipInput({ values, onChange, placeholder }: { values: string[]; onChan
 }
 
 const DEFAULT_FILTERS: LeadSourceFilters = {
-  counties: [], zips: [], filing_types: ['DOMP', 'FLAL', 'FORP', 'FORL'], file_date_window_days: 30, name_keywords: [], include_dba: false,
+  states: [], counties: [], cities: [], zips: [], filing_types: ['DOMP', 'FLAL', 'FORP', 'FORL'],
+  file_date_window_days: 30, name_keywords: [], include_dba: false,
 };
 
 function LeadSourceSearchPanel() {
@@ -114,6 +115,7 @@ function LeadSourceSearchPanel() {
 
   const { data: stateSupport, isLoading: loadingStateSupport } = useApi<LeadSourceStateSupport>('/leadsource/state-support');
   const { data: savedSearches, isLoading: loadingSaved } = useApi<LeadSourceSavedSearch[]>(canEdit ? '/leadsource/saved-searches' : null);
+  const liveStates = (stateSupport?.catalog ?? []).filter((s) => s.access === 'available');
 
   function patch<K extends keyof LeadSourceFilters>(key: K, value: LeadSourceFilters[K]) {
     setFilters((f) => ({ ...f, [key]: value }));
@@ -254,17 +256,37 @@ function LeadSourceSearchPanel() {
         </div>
         {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
 
+        <div>
+          <label className="mb-1 block text-xs font-medium text-muted-foreground">States (leave empty to search all covered states)</label>
+          <div className="flex flex-wrap gap-2">
+            {liveStates.map((s) => (
+              <button
+                key={s.state}
+                type="button"
+                onClick={() => patch('states', filters.states.includes(s.state) ? filters.states.filter((x) => x !== s.state) : [...filters.states, s.state])}
+                className={`rounded-full px-3 py-1.5 text-xs font-medium ${filters.states.includes(s.state) ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-muted/70'}`}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Counties (FL)</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Counties (FL, NY, PA)</label>
             <ChipInput values={filters.counties} onChange={(v) => patch('counties', v.map((x) => x.toUpperCase()))} placeholder="e.g. PALM BEACH" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Cities (CO, CT)</label>
+            <ChipInput values={filters.cities} onChange={(v) => patch('cities', v.map((x) => x.toUpperCase()))} placeholder="e.g. DENVER" />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-muted-foreground">Zip codes</label>
             <ChipInput values={filters.zips} onChange={(v) => patch('zips', v)} placeholder="e.g. 33401" />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Filing types</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Filing types (FL only)</label>
             <ChipInput values={filters.filing_types} onChange={(v) => patch('filing_types', v.map((x) => x.toUpperCase()))} placeholder="e.g. FLAL" />
           </div>
           <div>
@@ -281,7 +303,7 @@ function LeadSourceSearchPanel() {
           </div>
           <div className="flex items-center gap-2 pt-5">
             <input type="checkbox" checked={filters.include_dba} onChange={(e) => patch('include_dba', e.target.checked)} id="include_dba" />
-            <label htmlFor="include_dba" className="text-sm">Include fictitious names (DBAs)</label>
+            <label htmlFor="include_dba" className="text-sm">Include Florida fictitious names (DBAs)</label>
           </div>
         </div>
 
@@ -334,6 +356,7 @@ function LeadSourceSearchPanel() {
                 <tr className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   {canEdit && <th className="px-4 py-2" />}
                   <th className="px-4 py-2 font-medium">Business</th>
+                  <th className="px-4 py-2 font-medium">State</th>
                   <th className="px-4 py-2 font-medium">Legal type</th>
                   <th className="px-4 py-2 font-medium">Guessed industry</th>
                   <th className="px-4 py-2 font-medium">City / Zip</th>
@@ -351,6 +374,7 @@ function LeadSourceSearchPanel() {
                         </td>
                       )}
                       <td className="px-4 py-3 font-medium">{r.business_name}</td>
+                      <td className="px-4 py-3 text-muted-foreground">{r.state}</td>
                       <td className="px-4 py-3 text-muted-foreground">{r.business_type}</td>
                       <td className="px-4 py-3 text-muted-foreground">
                         {r.business_type_guess ? (

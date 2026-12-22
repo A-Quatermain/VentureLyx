@@ -74,8 +74,13 @@ export async function buildDefaultFilters(q: Querier, orgId: string): Promise<Fi
   }
 
   if (!touchesFl) return null;
+  // FL-only: no geocoding provider means no zip/county table exists for
+  // any other state to approximate a default search area from — an org
+  // outside FL just gets no auto-created starter search (returns null
+  // above), not a guessed one. It can still build a multi-state saved
+  // search by hand; this only decides what gets pre-filled for it.
   return {
-    counties: [...counties], zips, filing_types: DEFAULT_FILING_TYPES,
+    states: ['FL'], counties: [...counties], cities: [], zips, filing_types: DEFAULT_FILING_TYPES,
     file_date_window_days: 30, name_keywords: [], include_dba: false,
   };
 }

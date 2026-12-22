@@ -32,7 +32,7 @@ async function createTestOrg(q: Querier, name: string): Promise<string> {
 }
 
 const BASE_FILTERS: Filters = {
-  counties: [], zips: [], filing_types: [], file_date_window_days: 365, name_keywords: [], include_dba: false,
+  states: ['FL'], counties: [], cities: [], zips: [], filing_types: [], file_date_window_days: 365, name_keywords: [], include_dba: false,
 };
 
 async function main() {

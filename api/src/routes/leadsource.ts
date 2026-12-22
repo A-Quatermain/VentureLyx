@@ -31,6 +31,61 @@ import { getStateCatalog, getSupportedStates } from '../lib/leadSourceStateCatal
 // two Florida-only values in more than one place.
 const SOURCE_KEYS = ['fl_sunbiz_cor', 'fl_sunbiz_fic', 'co_opendata', 'ny_opendata', 'ct_opendata', 'pa_opendata'] as const;
 
+interface SourceMeta {
+  state: string;
+  nameField: string;
+  countyField: string | null;
+  cityField: string | null;
+  zipField: string | null;
+  statusField: string | null;
+  activeValues: string[] | null;
+  entityTypeField: string | null;
+  dateField: string;
+  dateFormat: 'fl_mmddyyyy' | 'iso';
+}
+
+// Mirrors workers/leadsource/sources.py's SOURCES registry field-by-field
+// — kept in sync by hand like SOURCE_KEYS above (different language, no
+// shared schema to generate this from). The raw->>'<field>' names here
+// are each source's ORIGINAL field names (Sunbiz's fixed-width columns,
+// or each state's own Socrata column names), because
+// leadsource_raw_records stores that original record verbatim, never
+// normalized (ingest.py's upsert_raw). Every field name below is a fixed
+// constant this file controls, never user input — safe to interpolate
+// into a raw->>'...' SQL fragment the way runFilters does below.
+const SOURCE_META: Record<(typeof SOURCE_KEYS)[number], SourceMeta> = {
+  fl_sunbiz_cor: {
+    state: 'FL', nameField: 'corp_name', countyField: null, cityField: 'city', zipField: 'zip',
+    statusField: 'status', activeValues: ['A'], entityTypeField: 'filing_type',
+    dateField: 'file_date', dateFormat: 'fl_mmddyyyy',
+  },
+  fl_sunbiz_fic: {
+    state: 'FL', nameField: 'name', countyField: 'county', cityField: null, zipField: null,
+    statusField: null, activeValues: null, entityTypeField: null,
+    dateField: 'file_date', dateFormat: 'fl_mmddyyyy',
+  },
+  co_opendata: {
+    state: 'CO', nameField: 'entityname', countyField: null, cityField: 'principalcity', zipField: 'principalzipcode',
+    statusField: 'entitystatus', activeValues: ['Good Standing'], entityTypeField: 'entitytype',
+    dateField: 'entityformdate', dateFormat: 'iso',
+  },
+  ny_opendata: {
+    state: 'NY', nameField: 'current_entity_name', countyField: 'county', cityField: 'dos_process_city', zipField: 'dos_process_zip',
+    statusField: null, activeValues: null, entityTypeField: 'entity_type',
+    dateField: 'initial_dos_filing_date', dateFormat: 'iso',
+  },
+  ct_opendata: {
+    state: 'CT', nameField: 'name', countyField: null, cityField: 'billingcity', zipField: 'billingpostalcode',
+    statusField: 'status', activeValues: ['Active'], entityTypeField: 'business_type',
+    dateField: 'date_registration', dateFormat: 'iso',
+  },
+  pa_opendata: {
+    state: 'PA', nameField: 'business_name', countyField: 'shortcountyname', cityField: 'city', zipField: 'zip',
+    statusField: null, activeValues: null, entityTypeField: 'typeofbusinessregistration',
+    dateField: 'creationdate', dateFormat: 'iso',
+  },
+};
+
 async function requireLeadSourceEnabled(req: FastifyRequest): Promise<void> {
   const row = await req.db((q) =>
     q.one<{ modules: Record<string, boolean> | null }>(`SELECT modules FROM organizations WHERE id = $1`, [req.ctx.orgId]),
@@ -46,7 +101,9 @@ function csvEscape(v: unknown): string {
 }
 
 const filtersInput = z.object({
+  states: z.array(z.string().trim().toUpperCase().length(2)).max(10).default([]),
   counties: z.array(z.string().trim().max(40)).max(67).default([]),
+  cities: z.array(z.string().trim().max(60)).max(80).default([]),
   zips: z.array(z.string().trim().max(10)).max(200).default([]),
   filing_types: z.array(z.string().trim().max(10)).max(20).default([]),
   file_date_window_days: z.number().int().min(1).max(365).default(30),
@@ -66,78 +123,187 @@ interface RawRecordRow { source: string; source_id: string; raw: Record<string, 
 // own service area), so this is a safety net, not the normal path.
 const NO_GEO_SCOPE_ROW_CAP = 20_000;
 
-/** Runs a filter set against leadsource_raw_records — the app role only
- *  has SELECT on this table by design (040_leadsource.sql). status,
- *  filing_type, and zip are pushed down into the SQL WHERE clause
- *  (counties are converted to their member zips in JS first via
- *  zipsForCounties, since there's no County column on this source to
- *  filter by in SQL directly — see flZipCounty.ts); only file_date
- *  recency and name-keyword matching happen in application code, against
- *  whatever small candidate set the SQL filter already narrowed to. */
-export async function runFilters(q: import('../lib/db.js').Querier, filters: Filters) {
-  let allowedZips: string[] | null = null;
-  if (filters.counties.length > 0) allowedZips = zipsForCounties(filters.counties);
-  if (filters.zips.length > 0) {
-    const explicit = filters.zips.map((z) => z.slice(0, 5));
-    allowedZips = allowedZips ? allowedZips.filter((z) => explicit.includes(z)) : explicit;
-  }
+type SourceKey = (typeof SOURCE_KEYS)[number];
 
-  const rows = await q.rows<RawRecordRow>(
-    `SELECT source, source_id, raw FROM leadsource_raw_records
-      WHERE source = 'fl_sunbiz_cor'
-        AND raw->>'status' = 'A'
-        AND ($1::text[] IS NULL OR raw->>'filing_type' = ANY($1))
-        AND ($2::text[] IS NULL OR substr(raw->>'zip', 1, 5) = ANY($2))
-      LIMIT $3`,
-    [filters.filing_types.length > 0 ? filters.filing_types : null, allowedZips, allowedZips ? 20_000 : NO_GEO_SCOPE_ROW_CAP],
-  );
+/** FL's corporate file has no county/city column of its own — county
+ *  intent becomes zips via the FL-specific zip table (flZipCounty.ts),
+ *  exactly as in the original FL-only design: counties and explicit zips
+ *  narrow each other (AND) when both resolve to something, since a
+ *  single-state search giving both means "this county, specifically this
+ *  zip within it." But a multi-state search shares one flat `counties`
+ *  list across every selected state, so a county meant for NY/PA (not a
+ *  real FL county) resolves to `[]` here — that must NOT also wipe out an
+ *  explicit zip that was meant for FL. Only an unresolvable county list
+ *  given with no explicit zips at all is treated as "FL matches nothing"
+ *  (preserves the original "nonexistent county filters to zero" rule). */
+function flGeoScope(filters: Filters): string[] | null {
+  const countyZips = filters.counties.length > 0 ? zipsForCounties(filters.counties) : null;
+  const explicitZips = filters.zips.length > 0 ? filters.zips.map((z) => z.slice(0, 5)) : null;
+  if (countyZips && countyZips.length > 0 && explicitZips) return countyZips.filter((z) => explicitZips.includes(z));
+  if (explicitZips) return explicitZips;
+  return countyZips;
+}
+
+/** For every other source: OR together whichever of county/city/zip this
+ *  source actually has a raw column for AND the filter set gave a
+ *  non-empty list for. A multi-state search shares one flat
+ *  counties/cities/zips list across every selected state — OR, not AND,
+ *  is what makes that mean what it looks like it means ("Kings County,
+ *  Denver, Hartford, or 33401, across all these states"), instead of a
+ *  county given for one state silently overriding (AND-ing away) a city
+ *  or zip that was actually meant for a different one. Returns null when
+ *  none of the three lists applies to this source at all. */
+function nonFlGeoClause(
+  meta: SourceMeta, filters: Filters, startIdx: number,
+): { sql: string; params: unknown[]; nextIdx: number } | null {
+  const parts: string[] = [];
+  const params: unknown[] = [];
+  let i = startIdx;
+  if (meta.countyField && filters.counties.length > 0) {
+    parts.push(`upper(raw->>'${meta.countyField}') = ANY($${i}::text[])`);
+    params.push(filters.counties.map((c) => c.toUpperCase()));
+    i++;
+  }
+  if (meta.cityField && filters.cities.length > 0) {
+    parts.push(`upper(raw->>'${meta.cityField}') = ANY($${i}::text[])`);
+    params.push(filters.cities.map((c) => c.toUpperCase()));
+    i++;
+  }
+  if (meta.zipField && filters.zips.length > 0) {
+    parts.push(`substr(raw->>'${meta.zipField}', 1, 5) = ANY($${i}::text[])`);
+    params.push(filters.zips.map((z) => z.slice(0, 5)));
+    i++;
+  }
+  if (parts.length === 0) return null;
+  return { sql: `(${parts.join(' OR ')})`, params, nextIdx: i };
+}
+
+function parseSourceDate(meta: SourceMeta, raw: Record<string, unknown>): Date | null {
+  const v = raw[meta.dateField];
+  if (typeof v !== 'string' || !v) return null;
+  if (meta.dateFormat === 'fl_mmddyyyy') {
+    if (v.length !== 8) return null;
+    const mm = Number(v.slice(0, 2)), dd = Number(v.slice(2, 4)), yyyy = Number(v.slice(4, 8));
+    const d = new Date(yyyy, mm - 1, dd);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  // Socrata timestamps look like '2024-01-15T00:00:00.000' — the date
+  // portion is always the first 10 characters regardless of state.
+  const d = new Date(v.slice(0, 10));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Runs a filter set against leadsource_raw_records — the app role only
+ *  has SELECT on this table by design (040_leadsource.sql). One query
+ *  per active source (filters.states, defaulting to FL for a filter set
+ *  saved before multi-state existed): status, entity-type (FL only — no
+ *  verified taxonomy exists for any other state's codes, same stance as
+ *  sources.py's SocrataSource), and geography are pushed down into SQL;
+ *  file_date recency and name-keyword matching happen in application
+ *  code, against whatever small candidate set SQL already narrowed to.
+ *  Florida's fictitious-name (DBA) file is handled separately, exactly
+ *  as before include_dba existed for any other state — it has its own
+ *  "county = MULTIPLE always matches" rule and no date-window check, and
+ *  no other state's source has an equivalent file to search at all. */
+export async function runFilters(q: import('../lib/db.js').Querier, filters: Filters) {
+  const wantedStates = new Set((filters.states.length > 0 ? filters.states : ['FL']).map((s) => s.toUpperCase()));
   const today = new Date();
   const keywords = filters.name_keywords.map((k) => k.toUpperCase());
 
-  const matchesCor = (raw: Record<string, unknown>): boolean => {
-    const fileDate = typeof raw.file_date === 'string' ? raw.file_date : '';
-    if (fileDate.length === 8) {
-      const mm = Number(fileDate.slice(0, 2)), dd = Number(fileDate.slice(2, 4)), yyyy = Number(fileDate.slice(4, 8));
-      const d = new Date(yyyy, mm - 1, dd);
-      const ageDays = Math.round((today.getTime() - d.getTime()) / 86_400_000);
+  const candidates: Array<{ row: RawRecordRow; meta: SourceMeta }> = [];
+
+  for (const key of Object.keys(SOURCE_META) as SourceKey[]) {
+    if (key === 'fl_sunbiz_fic') continue; // handled separately below
+    const meta = SOURCE_META[key];
+    if (!wantedStates.has(meta.state)) continue;
+
+    const whereClauses = [`source = $1`];
+    const params: unknown[] = [key];
+    let i = 2;
+    if (meta.statusField && meta.activeValues) {
+      whereClauses.push(`raw->>'${meta.statusField}' = ANY($${i}::text[])`);
+      params.push(meta.activeValues);
+      i++;
+    }
+    if (key === 'fl_sunbiz_cor' && filters.filing_types.length > 0) {
+      whereClauses.push(`raw->>'${meta.entityTypeField}' = ANY($${i}::text[])`);
+      params.push(filters.filing_types.map((t) => t.toUpperCase()));
+      i++;
+    }
+
+    let hasScope = false;
+    if (key === 'fl_sunbiz_cor') {
+      const zips = flGeoScope(filters);
+      if (zips && zips.length === 0) continue; // scope given, resolved to nothing matchable
+      if (zips) {
+        whereClauses.push(`substr(raw->>'${meta.zipField}', 1, 5) = ANY($${i}::text[])`);
+        params.push(zips);
+        i++;
+        hasScope = true;
+      }
+    } else {
+      const geo = nonFlGeoClause(meta, filters, i);
+      if (geo) {
+        whereClauses.push(geo.sql);
+        params.push(...geo.params);
+        i = geo.nextIdx;
+        hasScope = true;
+      }
+    }
+    const cap = hasScope ? 20_000 : NO_GEO_SCOPE_ROW_CAP;
+    params.push(cap);
+
+    const rows = await q.rows<RawRecordRow>(
+      `SELECT source, source_id, raw FROM leadsource_raw_records WHERE ${whereClauses.join(' AND ')} LIMIT $${i}`,
+      params,
+    );
+    for (const row of rows) candidates.push({ row, meta });
+  }
+
+  const matched = candidates.filter(({ row, meta }) => {
+    const fd = parseSourceDate(meta, row.raw);
+    if (fd) {
+      const ageDays = Math.round((today.getTime() - fd.getTime()) / 86_400_000);
       if (ageDays > filters.file_date_window_days) return false;
     }
     if (keywords.length > 0) {
-      const name = ((raw.corp_name as string) || '').toUpperCase();
+      const name = ((row.raw[meta.nameField] as string) || '').toUpperCase();
       if (!keywords.some((k) => name.includes(k))) return false;
     }
     return true;
-  };
+  });
 
-  const matched = rows.filter((r) => matchesCor(r.raw));
-
-  let matchedFic: RawRecordRow[] = [];
-  if (filters.include_dba) {
+  let matchedFic: Array<{ row: RawRecordRow; meta: SourceMeta }> = [];
+  if (filters.include_dba && wantedStates.has('FL')) {
+    const meta = SOURCE_META.fl_sunbiz_fic;
     const ficRows = await q.rows<RawRecordRow>(
       `SELECT source, source_id, raw FROM leadsource_raw_records WHERE source = 'fl_sunbiz_fic'`,
     );
     const wantedCounties = new Set(filters.counties.map((c) => c.toUpperCase()));
-    matchedFic = ficRows.filter((r) => {
-      const county = ((r.raw.county as string) || '').toUpperCase();
-      if (filters.counties.length > 0 && county !== 'MULTIPLE' && !wantedCounties.has(county)) return false;
-      if (keywords.length > 0) {
-        const name = ((r.raw.name as string) || '').toUpperCase();
-        if (!keywords.some((k) => name.includes(k))) return false;
-      }
-      return true;
-    });
+    matchedFic = ficRows
+      .filter((row) => {
+        const county = ((row.raw.county as string) || '').toUpperCase();
+        if (filters.counties.length > 0 && county !== 'MULTIPLE' && !wantedCounties.has(county)) return false;
+        if (keywords.length > 0) {
+          const name = ((row.raw.name as string) || '').toUpperCase();
+          if (!keywords.some((k) => name.includes(k))) return false;
+        }
+        return true;
+      })
+      .map((row) => ({ row, meta }));
   }
 
-  return [...matched, ...matchedFic].slice(0, 500).map((r) => ({
-    source: r.source,
-    source_id: r.source_id,
-    business_name: (r.raw.corp_name as string) ?? (r.raw.name as string) ?? null,
-    business_type: (r.raw.filing_type as string) ?? null,
-    principal_city: (r.raw.city as string) ?? null,
-    principal_zip: (r.raw.zip as string) ?? null,
-    county: (r.raw.county as string) ?? null,
-    file_date: (r.raw.file_date as string) ?? null,
-    ...guessBusinessType((r.raw.corp_name as string) ?? (r.raw.name as string)),
+  return [...matched, ...matchedFic].slice(0, 500).map(({ row, meta }) => ({
+    source: row.source,
+    source_id: row.source_id,
+    state: meta.state,
+    business_name: (row.raw[meta.nameField] as string) ?? null,
+    business_type: meta.entityTypeField ? (row.raw[meta.entityTypeField] as string) ?? null : null,
+    principal_city: meta.cityField ? (row.raw[meta.cityField] as string) ?? null : null,
+    principal_zip: meta.zipField ? (row.raw[meta.zipField] as string) ?? null : null,
+    county: meta.countyField ? (row.raw[meta.countyField] as string) ?? null : null,
+    file_date: (row.raw[meta.dateField] as string) ?? null,
+    ...guessBusinessType(row.raw[meta.nameField] as string),
   }));
 }
 
@@ -371,7 +537,7 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
     await requireLeadSourceEnabled(req);
     return req.db(async (q) => {
       const existing = await q.rows(
-        `SELECT id, name, states, counties, zips, filing_types, file_date_window_days,
+        `SELECT id, name, states, counties, cities, zips, filing_types, file_date_window_days,
                 name_keywords, include_dba, created_at, updated_at
            FROM leadsource_saved_searches WHERE org_id = app.current_org() ORDER BY created_at DESC`,
       );
@@ -384,10 +550,11 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
         const defaults = await buildDefaultFilters(q, req.ctx.orgId!);
         if (defaults) {
           const created = await q.one(
-            `INSERT INTO leadsource_saved_searches (org_id, name, counties, zips, filing_types, file_date_window_days, name_keywords, include_dba)
-             VALUES (app.current_org(), 'Your service area', $1, $2, $3, $4, $5, $6)
-             RETURNING id, name, states, counties, zips, filing_types, file_date_window_days, name_keywords, include_dba, created_at, updated_at`,
-            [defaults.counties, defaults.zips, defaults.filing_types, defaults.file_date_window_days, defaults.name_keywords, defaults.include_dba],
+            `INSERT INTO leadsource_saved_searches (org_id, name, states, counties, cities, zips, filing_types, file_date_window_days, name_keywords, include_dba)
+             VALUES (app.current_org(), 'Your service area', $1, $2, $3, $4, $5, $6, $7, $8)
+             RETURNING id, name, states, counties, cities, zips, filing_types, file_date_window_days, name_keywords, include_dba, created_at, updated_at`,
+            [defaults.states, defaults.counties, defaults.cities, defaults.zips, defaults.filing_types,
+              defaults.file_date_window_days, defaults.name_keywords, defaults.include_dba],
           );
           return created ? [created] : existing;
         }
@@ -423,11 +590,11 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
     return req.db(async (q) => {
       const row = await q.one(
         `INSERT INTO leadsource_saved_searches
-           (org_id, name, counties, zips, filing_types, file_date_window_days, name_keywords, include_dba, created_by)
-         VALUES (app.current_org(), $1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING id, name, states, counties, zips, filing_types, file_date_window_days, name_keywords, include_dba, created_at`,
-        [body.name, body.counties.map((c) => c.toUpperCase()), body.zips, body.filing_types.map((t) => t.toUpperCase()),
-          body.file_date_window_days, body.name_keywords, body.include_dba, sess.user_id],
+           (org_id, name, states, counties, cities, zips, filing_types, file_date_window_days, name_keywords, include_dba, created_by)
+         VALUES (app.current_org(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING id, name, states, counties, cities, zips, filing_types, file_date_window_days, name_keywords, include_dba, created_at`,
+        [body.name, body.states, body.counties.map((c) => c.toUpperCase()), body.cities.map((c) => c.toUpperCase()), body.zips,
+          body.filing_types.map((t) => t.toUpperCase()), body.file_date_window_days, body.name_keywords, body.include_dba, sess.user_id],
       );
       await audit(q, { orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'leadsource.saved_search.create', ip: req.ip, diff: body });
       return row;
@@ -444,11 +611,11 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
     return req.db(async (q) => {
       const row = await q.one<{ id: string }>(
         `UPDATE leadsource_saved_searches SET
-           name = $2, counties = $3, zips = $4, filing_types = $5,
-           file_date_window_days = $6, name_keywords = $7, include_dba = $8, updated_at = now()
+           name = $2, states = $3, counties = $4, cities = $5, zips = $6, filing_types = $7,
+           file_date_window_days = $8, name_keywords = $9, include_dba = $10, updated_at = now()
          WHERE id = $1 RETURNING id`,
-        [id, body.name, body.counties.map((c) => c.toUpperCase()), body.zips, body.filing_types.map((t) => t.toUpperCase()),
-          body.file_date_window_days, body.name_keywords, body.include_dba],
+        [id, body.name, body.states, body.counties.map((c) => c.toUpperCase()), body.cities.map((c) => c.toUpperCase()), body.zips,
+          body.filing_types.map((t) => t.toUpperCase()), body.file_date_window_days, body.name_keywords, body.include_dba],
       );
       if (!row) throw new HttpError(404, 'Saved search not found', 'not_found');
       await audit(q, { orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'leadsource.saved_search.update', ip: req.ip, diff: body });
@@ -487,7 +654,7 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
 
     return req.db(async (q) => {
       const search = await q.one<Filters & { id: string }>(
-        `SELECT counties, zips, filing_types, file_date_window_days, name_keywords, include_dba
+        `SELECT states, counties, cities, zips, filing_types, file_date_window_days, name_keywords, include_dba
            FROM leadsource_saved_searches WHERE id = $1 AND org_id = app.current_org()`,
         [id],
       );
@@ -509,7 +676,10 @@ export default async function leadSourceRoutes(app: FastifyInstance) {
     if (!filters) {
       // Assist failed or the usage cap was hit — hand back defaults for
       // the owner to edit by hand rather than erroring over an assist.
-      return { counties: [], zips: [], filing_types: ['DOMP', 'FLAL', 'FORP', 'FORL'], file_date_window_days: 30, name_keywords: [], include_dba: false, assist_failed: true };
+      return {
+        states: [], counties: [], cities: [], zips: [], filing_types: ['DOMP', 'FLAL', 'FORP', 'FORL'],
+        file_date_window_days: 30, name_keywords: [], include_dba: false, assist_failed: true,
+      };
     }
     return { ...filters, assist_failed: false };
   });
