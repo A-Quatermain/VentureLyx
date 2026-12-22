@@ -104,3 +104,31 @@ export async function getOrCreateStripeCustomer(
   );
   return customer.id;
 }
+
+/** Renaming an org (routes/settings.ts, routes/admin.ts) only ever touches
+ *  the Stripe Customer's own name/description — never a price, plan, or
+ *  subscription. A no-op, not an error, when the org has never reached
+ *  checkout (no billing_customers row yet — nothing in Stripe to rename).
+ *  Never throws: the rename itself must never be blocked by Stripe being
+ *  unreachable or the id having gone stale, so every failure is caught and
+ *  reported back to the caller instead. */
+export async function syncStripeCustomerName(
+  q: Querier, orgId: string, name: string,
+): Promise<{ synced: boolean; reason?: string }> {
+  const existing = await q.one<{ stripe_customer_id: string }>(
+    `SELECT stripe_customer_id FROM billing_customers WHERE org_id = $1`, [orgId],
+  );
+  if (!existing) return { synced: false, reason: 'no_stripe_customer' };
+
+  try {
+    await stripe.customers.update(existing.stripe_customer_id, { name, description: name });
+    return { synced: true };
+  } catch (err) {
+    if (err instanceof Stripe.errors.StripeInvalidRequestError && err.code === 'resource_missing') {
+      console.warn({ orgId, staleId: existing.stripe_customer_id }, 'syncStripeCustomerName: cached id no longer resolves — leaving unsynced, next checkout will recreate it');
+      return { synced: false, reason: 'stale_customer_id' };
+    }
+    console.error({ orgId, err }, 'syncStripeCustomerName: Stripe call failed — rename proceeds anyway');
+    return { synced: false, reason: 'stripe_error' };
+  }
+}

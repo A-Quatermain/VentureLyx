@@ -29,6 +29,7 @@ import { encryptSecret } from '../lib/auth.js';
 import { invalidatePaymentGateCache, invalidateSignupsPauseCache, HttpError } from '../plugins/context.js';
 import { invalidateSmtpCache, sendEmail } from '../lib/email.js';
 import { deleteOrganization } from '../lib/orgDelete.js';
+import { syncStripeCustomerName } from '../lib/stripe.js';
 
 async function auditAdmin(
   q: Querier, req: FastifyRequest, action: string, diff?: unknown,
@@ -184,7 +185,7 @@ export default async function adminRoutes(app: FastifyInstance) {
 
     return withPlatform(async (q) => {
       const org = await q.one(
-        `SELECT id, name, slug, status, vertical, website_url, modules, created_at
+        `SELECT id, name, legal_name, previous_name, slug, status, vertical, website_url, modules, created_at
            FROM organizations WHERE id = $1 AND deleted_at IS NULL`,
         [id],
       );
@@ -244,6 +245,53 @@ export default async function adminRoutes(app: FastifyInstance) {
       });
 
       return updated;
+    });
+  });
+
+  // ---- Rename an organization -------------------------------------------
+  // Org id and slug never change — this only touches name/legal_name.
+  // previous_name is set to the old name so the detail page can show
+  // "(formerly ...)"; the full history stays in audit_log regardless.
+  const renameInput = z.object({
+    name: z.string().trim().min(1).max(200),
+    legal_name: z.string().trim().max(300).nullable().optional(),
+  });
+  app.patch('/admin/organizations/:id/name', async (req, reply) => {
+    if (!requireStaffOrNotFound(req, reply)) return;
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const body = renameInput.parse(req.body);
+
+    return withPlatform(async (q) => {
+      const before = await q.one<{ name: string; legal_name: string | null }>(
+        `SELECT name, legal_name FROM organizations WHERE id = $1 AND deleted_at IS NULL`,
+        [id],
+      );
+      if (!before) return reply.callNotFound();
+
+      const renamed = before.name !== body.name;
+      const updated = await q.one(
+        `UPDATE organizations
+            SET name = $2, legal_name = $3, updated_at = now(),
+                previous_name = CASE WHEN $4::boolean THEN organizations.name ELSE previous_name END
+          WHERE id = $1
+        RETURNING id, name, legal_name, previous_name`,
+        [id, body.name, body.legal_name ?? null, renamed],
+      );
+
+      await auditAdmin(q, req, 'admin.organization.rename', {
+        org_id: id, name_before: before.name, name_after: body.name,
+        legal_name_before: before.legal_name, legal_name_after: body.legal_name ?? null,
+      });
+
+      // Hard rule: name/description only, never price/plan/subscription.
+      // Never blocks the rename — a Stripe failure is reported, not thrown.
+      let stripeSynced: boolean | null = null;
+      if (renamed) {
+        const result = await syncStripeCustomerName(q, id, body.name);
+        stripeSynced = result.synced;
+      }
+
+      return { ...updated, stripe_synced: stripeSynced };
     });
   });
 

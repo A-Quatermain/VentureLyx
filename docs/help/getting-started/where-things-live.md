@@ -28,6 +28,19 @@ A quick tour of the sidebar so you know where to find things.
 - **Settings** — your business profile, company memory, billing,
   connected accounts, and other configuration.
 
+## Renaming your business
+
+Settings > Business profile > **Business name** is what Venturelyx calls
+your business everywhere — the header, the emails it sends on your
+behalf, AI-drafted replies, and reports. Change it any time; you'll be
+asked to confirm before it saves. Your account's web address and every
+internal ID (the links in Growth Scan emails, review-request links,
+your lead-intake key, and so on) stay exactly the same — only the name
+shown changes.
+
+There's also an optional **Legal name**, for invoices and policies,
+if it's different from the name customers see.
+
 Each module shows a badge in the sidebar if it isn't available to you:
 **Soon** for Build and Source (not built yet, for anyone), or **Off**
 for a module that exists but isn't on your business's current plan.

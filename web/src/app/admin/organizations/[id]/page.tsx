@@ -7,7 +7,9 @@ import { useApi } from '@/lib/useApi';
 import { apiFetch, ApiError } from '@/lib/api';
 import { PageHeader } from '@/components/Primitives';
 import { Card } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
 import { SkeletonCard } from '@/components/ui/Skeleton';
+import { RenameOrgConfirmDialog } from '@/components/RenameOrgConfirmDialog';
 import type { AdminOrganizationDetail } from '@/lib/types';
 
 // Same key convention as api/src/routes/admin.ts's MODULE_KEYS — matches
@@ -39,6 +41,43 @@ export default function AdminOrganizationDetailPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteResult, setDeleteResult] = useState<{ row_counts: Record<string, number>; stripe_customer_id: string | null } | null>(null);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [legalNameDraft, setLegalNameDraft] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [renameNotice, setRenameNotice] = useState<string | null>(null);
+  const [confirmRename, setConfirmRename] = useState(false);
+
+  function startEditingName() {
+    if (!org) return;
+    setNameDraft(org.name);
+    setLegalNameDraft(org.legal_name ?? '');
+    setRenameError(null);
+    setRenameNotice(null);
+    setEditingName(true);
+  }
+
+  async function saveName() {
+    const result = await apiFetch<{ stripe_synced: boolean | null }>(`/admin/organizations/${id}/name`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name: nameDraft.trim(), legal_name: legalNameDraft.trim() || null }),
+    });
+    await mutate(key);
+    setEditingName(false);
+    if (result.stripe_synced === false) {
+      setRenameNotice("Renamed. Stripe billing profile name couldn't be updated right now — it'll sync next time.");
+    }
+  }
+
+  function onSaveNameClick() {
+    if (!org) return;
+    setRenameError(null);
+    if (nameDraft.trim() !== org.name) {
+      setConfirmRename(true);
+    } else {
+      saveName().catch((err) => setRenameError(err instanceof ApiError ? err.message : 'Could not save.'));
+    }
+  }
 
   async function deleteOrg() {
     if (!org) return;
@@ -81,6 +120,54 @@ export default function AdminOrganizationDetailPage() {
       <PageHeader eyebrow="Staff only" title={org.name} subtitle={`${org.slug} · ${org.status}${org.vertical ? ` · ${org.vertical}` : ''}`} />
 
       <div className="grid gap-4 lg:grid-cols-2">
+        <Card className="p-6 lg:col-span-2">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display font-bold tracking-tight">Name</h2>
+              {org.previous_name && !editingName && (
+                <p className="mt-1 text-sm text-muted-foreground">Formerly {org.previous_name}</p>
+              )}
+            </div>
+            {!editingName && <Button variant="ghost" onClick={startEditingName}>Edit name</Button>}
+          </div>
+          {editingName && (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+                Name
+                <input
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  className="min-h-[42px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+                Legal name
+                <input
+                  value={legalNameDraft}
+                  onChange={(e) => setLegalNameDraft(e.target.value)}
+                  placeholder={nameDraft}
+                  className="min-h-[42px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                />
+              </label>
+              <div className="flex items-center gap-3 sm:col-span-2">
+                <Button onClick={onSaveNameClick} disabled={!nameDraft.trim()}>Save</Button>
+                <Button variant="ghost" onClick={() => setEditingName(false)}>Cancel</Button>
+              </div>
+            </div>
+          )}
+          {renameError && <p className="mt-2 text-sm text-destructive">{renameError}</p>}
+          {renameNotice && <p className="mt-2 text-sm text-muted-foreground">{renameNotice}</p>}
+          {org && (
+            <RenameOrgConfirmDialog
+              open={confirmRename}
+              onOpenChange={setConfirmRename}
+              oldName={org.name}
+              newName={nameDraft.trim()}
+              onConfirm={saveName}
+            />
+          )}
+        </Card>
+
         <Card className="p-6">
           <h2 className="font-display font-bold tracking-tight">Module access</h2>
           <p className="mt-1 text-sm text-muted-foreground">

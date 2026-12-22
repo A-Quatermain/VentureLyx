@@ -19,6 +19,7 @@ import { PageHeader } from '@/components/Primitives';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { BusinessProfileForm, type BusinessProfileValues } from '@/components/BusinessProfileForm';
+import { RenameOrgConfirmDialog } from '@/components/RenameOrgConfirmDialog';
 import { AddBusinessDrawer } from '@/components/AddBusinessDrawer';
 import { ServiceAreaForm, BLANK_CITY, realCities, type ServiceAreaValues } from '@/components/ServiceAreaForm';
 import {
@@ -288,9 +289,12 @@ function CompanyMemoryLinkCard() {
 function BusinessCard({ canEdit }: { canEdit: boolean }) {
   const { data: org, isLoading } = useApi<OrgProfile>(ORG_KEY);
   const [profile, setProfile] = useState<BusinessProfileValues | null>(null);
+  const [legalName, setLegalName] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmRename, setConfirmRename] = useState(false);
 
   useEffect(() => {
     if (org) {
@@ -300,18 +304,21 @@ function BusinessCard({ canEdit }: { canEdit: boolean }) {
         vertical: org.vertical ?? '',
         service_area: org.service_area ?? '',
       });
+      setLegalName(org.legal_name ?? '');
     }
   }, [org]);
 
-  async function onSave() {
+  async function doSave() {
     if (!profile) return;
     setSaving(true);
     setError(null);
+    setNotice(null);
     try {
-      await apiFetch(ORG_KEY, {
+      const result = await apiFetch<OrgProfile>(ORG_KEY, {
         method: 'PATCH',
         body: JSON.stringify({
-          name: profile.name,
+          name: profile.name.trim(),
+          legal_name: legalName.trim() || null,
           website_url: profile.website_url.trim() || null,
           vertical: profile.vertical.trim() || null,
           service_area: profile.service_area.trim() || null,
@@ -320,10 +327,21 @@ function BusinessCard({ canEdit }: { canEdit: boolean }) {
       await Promise.all([mutate(ORG_KEY), mutate('/auth/me')]);
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
+      if (result.stripe_synced === false) {
+        setNotice("Saved. Your Stripe billing profile name couldn't be updated right now — it'll sync next time you save.");
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not save.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  function onSaveClick() {
+    if (profile && org && profile.name.trim() !== org.name) {
+      setConfirmRename(true);
+    } else {
+      void doSave();
     }
   }
 
@@ -335,14 +353,34 @@ function BusinessCard({ canEdit }: { canEdit: boolean }) {
       ) : (
         <>
           <BusinessProfileForm values={profile} onChange={setProfile} />
+          <label className="mt-4 flex flex-col gap-1 text-sm text-muted-foreground">
+            Legal name
+            <span className="text-xs text-muted-foreground/80">For invoices and policies — shown nowhere else.</span>
+            <input
+              value={legalName}
+              onChange={(e) => setLegalName(e.target.value)}
+              placeholder={profile.name}
+              className="min-h-[42px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+          </label>
           {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
+          {notice && <p className="mt-3 text-sm text-muted-foreground">{notice}</p>}
           {canEdit && (
             <div className="mt-4 flex items-center gap-3">
-              <Button onClick={onSave} disabled={saving}>
+              <Button onClick={onSaveClick} disabled={saving || !profile.name.trim()}>
                 {saving ? 'Saving…' : 'Save'}
               </Button>
               {saved && <span className="text-sm text-success">Saved.</span>}
             </div>
+          )}
+          {org && profile && (
+            <RenameOrgConfirmDialog
+              open={confirmRename}
+              onOpenChange={setConfirmRename}
+              oldName={org.name}
+              newName={profile.name.trim()}
+              onConfirm={doSave}
+            />
           )}
         </>
       )}

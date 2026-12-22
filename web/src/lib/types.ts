@@ -12,9 +12,12 @@ export interface Organization {
 export interface OrgProfile {
   id: string;
   name: string;
+  legal_name: string | null;
+  previous_name: string | null;
   website_url: string | null;
   vertical: string | null;
   service_area: string | null;
+  stripe_synced?: boolean | null;
 }
 
 export type AIFeature =
@@ -1929,6 +1932,8 @@ export interface AdminOrgSite {
 export interface AdminOrganizationDetail {
   id: string;
   name: string;
+  legal_name: string | null;
+  previous_name: string | null;
   slug: string;
   status: string;
   vertical: string | null;

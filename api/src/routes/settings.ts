@@ -20,9 +20,14 @@ import {
 } from '../lib/emailVerifyProviders.js';
 import { testMetaIntegration } from '../lib/metaCapi.js';
 import { normalizeGoogleReviewLink } from '../lib/reviewLink.js';
+import { syncStripeCustomerName } from '../lib/stripe.js';
 
 const businessProfileInput = z.object({
   name: z.string().trim().min(1).max(200),
+  // For invoices/policies — distinct from name, the short label shown
+  // everywhere else in the app. Empty string clears it back to null,
+  // same "blank means unset" convention service_area already uses below.
+  legal_name: z.string().trim().max(300).nullable().optional(),
   website_url: z.string().trim().url().nullable().optional(),
   vertical: z.string().trim().max(100).nullable().optional(),
   service_area: z.string().trim().max(200).nullable().optional(),
@@ -93,7 +98,8 @@ export default async function settingsRoutes(app: FastifyInstance) {
     req.requireRole('viewer');
     return req.db((q) =>
       q.one(
-        `SELECT id, name, website_url, vertical, settings->>'service_area' AS service_area
+        `SELECT id, name, legal_name, previous_name, website_url, vertical,
+                settings->>'service_area' AS service_area
            FROM organizations WHERE id = app.current_org()`,
       ),
     );
@@ -105,24 +111,45 @@ export default async function settingsRoutes(app: FastifyInstance) {
     const body = businessProfileInput.parse(req.body);
 
     return req.db(async (q) => {
+      const before = await q.one<{ name: string; legal_name: string | null }>(
+        `SELECT name, legal_name FROM organizations WHERE id = app.current_org()`,
+      );
+      const renamed = !!before && before.name !== body.name;
+
       // Saving this form at all is what "Confirm your business details"
       // (guided setup's step 2) means — merged on unconditionally, after
       // the service_area branch, not a separate "confirm" button.
       const org = await q.one(
         `UPDATE organizations
-            SET name = $1, website_url = $2, vertical = $3,
-                settings = (CASE WHEN $4::text IS NULL THEN settings - 'service_area'
-                                 ELSE jsonb_set(settings, '{service_area}', to_jsonb($4::text), true) END)
+            SET name = $1, legal_name = $2, website_url = $3, vertical = $4,
+                previous_name = CASE WHEN $6::boolean THEN organizations.name ELSE previous_name END,
+                settings = (CASE WHEN $5::text IS NULL THEN settings - 'service_area'
+                                 ELSE jsonb_set(settings, '{service_area}', to_jsonb($5::text), true) END)
                            || '{"setup_confirmed_profile": true}'::jsonb
           WHERE id = app.current_org()
-        RETURNING id, name, website_url, vertical, settings->>'service_area' AS service_area`,
-        [body.name, body.website_url ?? null, body.vertical ?? null, body.service_area ?? null],
+        RETURNING id, name, legal_name, previous_name, website_url, vertical, settings->>'service_area' AS service_area`,
+        [body.name, body.legal_name ?? null, body.website_url ?? null, body.vertical ?? null, body.service_area ?? null, renamed],
       );
       await audit(q, {
         orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'orgs.update',
         entityType: 'organizations', entityId: req.ctx.orgId ?? undefined, ip: req.ip, diff: body,
       });
-      return org;
+
+      let stripeSynced: boolean | null = null;
+      if (renamed && before) {
+        await audit(q, {
+          orgId: req.ctx.orgId, actorUser: sess.user_id, action: 'orgs.rename',
+          entityType: 'organizations', entityId: req.ctx.orgId ?? undefined, ip: req.ip,
+          diff: { before: before.name, after: body.name },
+        });
+        // Hard rule: never price/plan/subscription data — name/description
+        // only. Never blocks the rename itself; a failure here is reported
+        // back in the response, not thrown.
+        const result = await syncStripeCustomerName(q, req.ctx.orgId!, body.name);
+        stripeSynced = result.synced;
+      }
+
+      return { ...org, stripe_synced: stripeSynced };
     });
   });
 
