@@ -50,6 +50,15 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-https://api.venturelyx.com/v1/integrations/gsc/oauth/callback}
       APP_BASE_URL: ${APP_BASE_URL:-https://app.venturelyx.com}
+      # lib/oauth.ts — sign in with Google/Microsoft. A separate OAuth app
+      # from the GSC pair above (see that file's own header comment for
+      # why); either pair left unset just hides that provider's sign-in
+      # button, same "missing config means not offered yet" pattern.
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      MICROSOFT_OAUTH_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
+      MICROSOFT_OAUTH_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
+      MICROSOFT_OAUTH_TENANT: ${MICROSOFT_OAUTH_TENANT:-common}
       # routes/grow.ts — base for the unsubscribe link ({GROW_BASE_URL}/u/:token).
       # Was defaulting to http://localhost:8080 with no override anywhere in
       # this file, so every Grow send — test or real — built an unreachable

@@ -36,6 +36,7 @@ import buildRoutes from './routes/build.js';
 import orgDataRoutes from './routes/orgData.js';
 import appointmentsRoutes from './routes/appointments.js';
 import publicBookingRoutes from './routes/publicBooking.js';
+import oauthRoutes from './routes/oauth.js';
 import { healthy, shutdown } from './lib/db.js';
 import { processUnsubscribe } from './lib/growUnsubscribe.js';
 import { processClick } from './lib/growClickTracking.js';
@@ -158,6 +159,7 @@ app.get('/c/:token', async (req, reply) => {
 });
 
 await app.register(authRoutes, { prefix: '/v1' });
+await app.register(oauthRoutes, { prefix: '/v1' });
 await app.register(dataRoutes, { prefix: '/v1' });
 await app.register(operateRoutes, { prefix: '/v1' });
 await app.register(operateIntakeRoutes, { prefix: '/v1' });

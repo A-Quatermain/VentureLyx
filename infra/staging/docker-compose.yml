@@ -176,6 +176,17 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       APP_BASE_URL: ${APP_BASE_URL}
       GROW_BASE_URL: ${GROW_BASE_URL}
+      # lib/oauth.ts — sign in with Google/Microsoft. Unset here, same as
+      # prod's docker-compose.app.yml, until real throwaway test apps
+      # exist; PUBLIC_API_BASE_URL below would also need to point at this
+      # stack's own LAN address first, since the redirect_uri is built
+      # from it (api.venturelyx.com otherwise, which this stack isn't).
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      MICROSOFT_OAUTH_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
+      MICROSOFT_OAUTH_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
+      MICROSOFT_OAUTH_TENANT: ${MICROSOFT_OAUTH_TENANT:-common}
+      PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-}
       # Stripe TEST mode — see infra/staging/.env's own comment. Required;
       # lib/stripe.ts exits at boot if unset, same as production.
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
