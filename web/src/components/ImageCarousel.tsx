@@ -54,7 +54,14 @@ export function ImageCarousel({ images, alt, intervalMs = 7000, className }: Ima
         <img
           key={src}
           src={src}
-          alt={i === 0 ? alt : ''}
+          // Blanking every non-active slide's alt (the previous approach)
+          // left them unlabeled for anything that isn't reading opacity —
+          // a screen reader not honoring aria-hidden, or a search crawler
+          // — for no accessibility benefit, since nothing here actually
+          // hid them from the accessibility tree. aria-hidden below does
+          // that properly, so every image can keep real alt text instead.
+          alt={images.length > 1 ? `${alt} (${i + 1} of ${images.length})` : alt}
+          aria-hidden={i !== index}
           loading="eager"
           decoding="async"
           // object-contain, not -cover — these are real dashboard

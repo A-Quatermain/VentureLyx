@@ -97,6 +97,15 @@ app.get('/health', async (_req, reply) => {
   });
 });
 
+// api.venturelyx.com is a pure JSON API with nothing worth a search result
+// — robots.txt is fetched per-origin, so the marketing site's own robots.txt
+// (web/src/app/robots.ts) has no effect here and this subdomain needs its
+// own flat disallow to keep it out of any index (SEO task: "Block ... API
+// ... from indexing").
+app.get('/robots.txt', async (_req, reply) => {
+  reply.type('text/plain').send('User-agent: *\nDisallow: /\n');
+});
+
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }

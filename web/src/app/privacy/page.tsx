@@ -1,6 +1,21 @@
 import Link from 'next/link';
+import type { Metadata } from 'next';
+import { MarketingHeader } from '@/components/MarketingHeader';
+import { MarketingFooter } from '@/components/MarketingFooter';
+import { BreadcrumbJsonLd } from '@/components/JsonLd';
+import { SITE_URL, SITE_NAME } from '@/lib/siteFacts';
 
-export const metadata = { title: 'Privacy Policy — Venturelyx' };
+const PATH = '/privacy';
+const TITLE = 'Privacy Policy';
+const DESCRIPTION = `${SITE_NAME}'s Privacy Policy: what we collect, how we use it, and who we share it with.`;
+
+export const metadata: Metadata = {
+  title: `${TITLE} — ${SITE_NAME}`,
+  description: DESCRIPTION,
+  alternates: { canonical: `${SITE_URL}${PATH}` },
+  openGraph: { title: `${TITLE} — ${SITE_NAME}`, description: DESCRIPTION, url: `${SITE_URL}${PATH}`, type: 'website' },
+  twitter: { card: 'summary', title: `${TITLE} — ${SITE_NAME}`, description: DESCRIPTION },
+};
 
 // DRAFT — this page did not exist before this change; there was nothing
 // to extend with a Meta Pixel section (the only thing actually asked
@@ -11,13 +26,16 @@ const LAST_UPDATED = 'December 16, 2026 (draft — pending legal review)';
 
 export default function PrivacyPolicyPage() {
   return (
+    <div className="min-h-screen bg-background text-foreground">
+    <BreadcrumbJsonLd items={[{ name: 'Home', url: SITE_URL }, { name: TITLE, url: `${SITE_URL}${PATH}` }]} />
+    <MarketingHeader />
     <main className="mx-auto max-w-3xl px-6 py-16 text-foreground">
       <div className="mb-8 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400">
         <strong>Draft.</strong> This page was generated as a starting point and has not been reviewed by counsel.
         Review and adjust before treating it as final.
       </div>
 
-      <h1 className="font-display text-3xl font-bold tracking-tight">Privacy Policy</h1>
+      <h1 className="font-display text-3xl font-bold tracking-tight">{TITLE}</h1>
       <p className="mt-1 text-sm text-muted-foreground">Last updated: {LAST_UPDATED}</p>
 
       <div className="prose prose-sm mt-8 max-w-none text-foreground [&_h2]:font-display [&_h2]:text-lg [&_h2]:font-bold [&_h2]:tracking-tight [&_h2]:mt-8 [&_p]:mt-3 [&_p]:leading-relaxed [&_p]:text-muted-foreground [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-5 [&_li]:mt-1 [&_li]:text-muted-foreground">
@@ -76,8 +94,25 @@ export default function PrivacyPolicyPage() {
             our payment processor (Stripe), and our hosting provider — only to the extent needed to
             provide the service.</li>
           <li>Meta, as described above.</li>
+          <li>Google, if you connect Google Search Console to your account — Venturelyx receives your
+            site&rsquo;s own search-performance data from Google through that connection; nothing is sent
+            to Google beyond what the connection itself requires.</li>
+          <li>An email verification provider (MillionVerifier, NeverBounce, or ZeroBounce), as described
+            below, if your business sends email through Grow or LeadSource.</li>
           <li>Nobody else, and never for sale.</li>
         </ul>
+
+        <h2>Email verification providers</h2>
+        <p>
+          If your business uses Grow or LeadSource to send or find email, Venturelyx checks an address is
+          real before relying on it by sending it to an email verification provider &mdash; MillionVerifier,
+          NeverBounce, or ZeroBounce &mdash; once that business connects its own key for one of these
+          providers. We don&rsquo;t run this check with a shared key on a business&rsquo;s behalf; without a
+          connected key, no address is sent anywhere and the contact is simply held as unverified. When a
+          business does connect one, only the email address itself is sent, for the sole purpose of
+          checking it&rsquo;s deliverable, and that business&rsquo;s own agreement with its chosen provider
+          governs that provider&rsquo;s use of it.
+        </p>
 
         <h2>Your choices</h2>
         <p>
@@ -110,5 +145,7 @@ export default function PrivacyPolicyPage() {
         &larr; Back to venturelyx.com
       </Link>
     </main>
+    <MarketingFooter />
+    </div>
   );
 }

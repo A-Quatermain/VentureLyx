@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import localFont from 'next/font/local';
 import Script from 'next/script';
 import '@/styles/globals.css';
+import { SITE_URL } from '@/lib/siteFacts';
 
 // Self-hosted from public/fonts/ rather than next/font/google: the
 // Docker build container can't reach fonts.googleapis.com (BuildKit's
@@ -42,6 +43,12 @@ const mono = localFont({
 });
 
 export const metadata: Metadata = {
+  // So every page's relative opengraph-image.tsx route (and any other
+  // relative metadata URL) resolves against the real site instead of
+  // localhost:3000 — this is read by the whole app, authenticated pages
+  // included, but harmless there since the private pages all carry
+  // noindex and don't set their own OG images.
+  metadataBase: new URL(SITE_URL),
   title: 'Venturelyx — Command Center',
 };
 

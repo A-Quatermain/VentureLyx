@@ -144,6 +144,11 @@ export default function RegisterPage() {
                 <Button type="submit" disabled={busy || signupsPaused === null} className="mt-2 w-full">
                   {busy ? 'Creating account…' : 'Create account'}
                 </Button>
+                <p className="text-center text-xs text-muted-foreground">
+                  By signing up you agree to the{' '}
+                  <Link href="/terms" className="underline hover:text-foreground">Terms</Link> and{' '}
+                  <Link href="/privacy" className="underline hover:text-foreground">Privacy Policy</Link>.
+                </p>
               </form>
             </>
           )}

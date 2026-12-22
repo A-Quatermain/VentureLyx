@@ -15,7 +15,9 @@ A quick tour of the sidebar so you know where to find things.
 - **Command Center** — your one-page overview: revenue, leads, jobs,
   reviews, SEO score, and a blended Growth Score, with AI explanations
   behind each number. This is what you see right after signing in.
-- **Build** — *Coming soon.* Not built yet, regardless of your plan.
+- **Build** — *Beta.* Company memory, a nightly review of what needs
+  attention, and one Approval Inbox to approve it. Open to early-access
+  businesses now, everyone soon.
 - **Source** — *Coming soon.* Not built yet, regardless of your plan.
 - **Operate** — pipeline, leads, customers, jobs, invoices, your service
   catalog, and connecting your own website's lead form.
@@ -42,8 +44,8 @@ There's also an optional **Legal name**, for invoices and policies,
 if it's different from the name customers see.
 
 Each module shows a badge in the sidebar if it isn't available to you:
-**Soon** for Build and Source (not built yet, for anyone), or **Off**
-for a module that exists but isn't on your business's current plan.
+**Soon** for Source (not built yet, for anyone), or **Off** for a module
+that exists but isn't on your business's current plan.
 Clicking a locked module still takes you somewhere — a page explaining
 what it does and how to turn it on — never a dead end.
 

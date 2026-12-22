@@ -107,6 +107,11 @@ export default function GetStartedPage() {
           <Button type="submit" disabled={busy} className="mt-2">
             {busy ? 'Setting up…' : 'Continue to payment'}
           </Button>
+          <p className="text-center text-xs text-muted-foreground">
+            By signing up you agree to the{' '}
+            <Link href="/terms" className="underline hover:text-foreground">Terms</Link> and{' '}
+            <Link href="/privacy" className="underline hover:text-foreground">Privacy Policy</Link>.
+          </p>
         </form>
         )}
 

@@ -1,7 +1,15 @@
 import { notFound } from 'next/navigation';
+import type { Metadata } from 'next';
 import { INTERNAL_API_BASE } from '@/lib/config';
 import { MetaPixel } from '@/components/MetaPixel';
 import { GrowthScanResult, type ScanSummary } from './GrowthScanResult';
+
+// One visitor's own results, not content — explicitly named in the SEO
+// task as a page to keep out of indexing (noindex + robots; the robots.txt
+// disallow for /growth-scan/ lives in app/robots.ts).
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};
 
 // Server-side existence check, so a scan that truly doesn't exist gets a
 // real 404 response (Next's own notFound()) rather than a 200 page that

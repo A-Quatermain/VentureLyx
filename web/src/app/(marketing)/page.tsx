@@ -1,17 +1,39 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import type { Metadata } from 'next';
 import {
   ArrowRight, Kanban, MagnifyingGlass, Compass, Package, TrendUp, Robot, Star,
   Globe, MagicWand, ChartBar, ShieldCheck, Prohibit, HandTap, ImageSquare,
 } from '@phosphor-icons/react/ssr';
 import { getServerSession, getPaymentGateEnabled } from '@/lib/session';
 import { WaitlistCTA } from '@/components/WaitlistCTA';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { VideoHero } from '@/components/VideoHero';
 import { ImageCarousel } from '@/components/ImageCarousel';
 import { MetaPixel } from '@/components/MetaPixel';
+import { MarketingHeader } from '@/components/MarketingHeader';
+import { MarketingFooter } from '@/components/MarketingFooter';
+import { OrganizationJsonLd, SoftwareApplicationJsonLd, FaqJsonLd } from '@/components/JsonLd';
 import { MODULES, type ModuleInfo } from '@/lib/modules';
 import { TIERS } from '@/lib/pricing';
+import { SITE_URL, SITE_NAME, SITE_DESCRIPTION } from '@/lib/siteFacts';
+
+export const metadata: Metadata = {
+  title: `${SITE_NAME} — Growth platform for local service businesses`,
+  description: SITE_DESCRIPTION,
+  alternates: { canonical: SITE_URL },
+  openGraph: {
+    title: `${SITE_NAME} — Growth platform for local service businesses`,
+    description: SITE_DESCRIPTION,
+    url: SITE_URL,
+    siteName: SITE_NAME,
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: `${SITE_NAME} — Growth platform for local service businesses`,
+    description: SITE_DESCRIPTION,
+  },
+};
 
 // This page is a Server Component, so it imports Phosphor's /ssr icon set —
 // lib/modules.ts stores an icon *name* rather than a component for exactly
@@ -173,27 +195,21 @@ export default async function LandingPage() {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <MetaPixel />
-      <header className="sticky top-0 z-30 border-b border-border bg-background/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-          {/* Theme-aware pair, not one image: logo-full.png's navy wordmark
-              is nearly invisible against this header's dark-mode background.
-              32px mobile / 40px desktop. */}
-          <img src="/brand/logo-full.png" alt="Venturelyx" className="h-8 w-auto dark:hidden sm:h-10" />
-          <img src="/brand/logo-full-white.png" alt="Venturelyx" className="hidden h-8 w-auto dark:block sm:h-10" />
-          <div className="flex items-center gap-3">
-            <ThemeToggle />
-            <Link href="/sign-in" className="hidden text-sm text-muted-foreground hover:text-foreground sm:inline">
-              Sign in
-            </Link>
-            <Link
-              href="/register"
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-sm transition hover:bg-primary-hover hover:shadow-md"
-            >
-              Get started <ArrowRight size={14} weight="bold" />
-            </Link>
-          </div>
-        </div>
-      </header>
+      <OrganizationJsonLd />
+      <SoftwareApplicationJsonLd />
+      <FaqJsonLd
+        items={FAQ.map((f) => ({
+          q: f.q,
+          // Matches the visible answer below exactly — the pricing
+          // question's rendered text is conditional on showPricing, so
+          // the structured data has to branch the same way or it would
+          // tell a search engine something this page doesn't actually say.
+          a: f.q === 'What does it cost?' && !showPricing
+            ? 'We’re finalizing pricing as we roll out. Join the waitlist below and we’ll reach out the moment it’s ready.'
+            : f.a,
+        }))}
+      />
+      <MarketingHeader />
 
       {/* ---- Hero: who it's for, the problem, one CTA -------------------- */}
       <section className="relative isolate overflow-hidden">
@@ -460,9 +476,7 @@ export default async function LandingPage() {
         )}
       </section>
 
-      <footer className="border-t border-border py-8 text-center text-xs text-muted-foreground">
-        © 2026 Venturelyx · We build businesses, not websites. · <Link href="/privacy" className="underline hover:text-foreground">Privacy policy</Link>
-      </footer>
+      <MarketingFooter />
     </div>
   );
 }
