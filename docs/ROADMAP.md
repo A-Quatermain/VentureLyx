@@ -87,7 +87,14 @@ queries carry no `org_id` filter and must not add one.
 - **AI Lead Generation** under Grow — outbound prospecting, distinct from
   today's inbound capture. Needs a compliance layer first (consent, suppression
   lists, opt-out: CAN-SPAM, TCPA, GDPR)
-- Agency layer — cross-client view for Venturelyx staff
+- ~~Agency layer — cross-client view for Venturelyx staff~~ — the small,
+  real version shipped 2026-12-24: `/agency` ("Portfolio"), a cross-org
+  attention view for anyone in more than one org (not staff-gated — same
+  membership mechanism a multi-business owner already uses). The bigger
+  ambition (multiple staff, each with their own client roster and
+  permissions, a client-facing "managed by Venturelyx" distinction) is
+  still open and has no schema concept today — revisit only if Venturelyx
+  actually hires into this.
 - ~~Stripe billing and self-serve signup~~ — done (checkout, webhooks, trial
   onboarding all live), confirmed stale 2026-12-24.
 - ~~AI Team runtime: one agent loop, one tool registry, six configured
