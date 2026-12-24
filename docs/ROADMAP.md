@@ -64,16 +64,40 @@ queries carry no `org_id` filter and must not add one.
 
 ## Backlog
 
-- Off-box backups (dumps currently share a disk with the database)
-- Rank tracking: tables exist, no data source yet
-- Google Search Console / GA4 import (awaits OAuth in the credential vault)
-- Auto-fix flow: `seo_issues.auto_fixable` is set but nothing acts on it
+- Off-box backups (dumps currently share a disk with the database) — sized
+  2026-12-24: the code already supports a config-only switch
+  (`BACKUP_SYNC_ENDPOINT/ACCESS_KEY/SECRET_KEY/BUCKET` in `infra/.env.example`,
+  no code change needed), just needs a real destination picked. Deferred at
+  the user's request; nothing else to do until then.
+- Rank tracking: tables exist, no data source yet — confirmed still true
+  2026-12-24 (schema and UI are ready, `seo_rankings` has zero writers
+  anywhere). Needs a paid SERP-check API (DataForSEO/SerpApi/ValueSerp/etc.)
+  picked before building the worker that'd feed it.
+- Google Search Console / GA4 import (awaits OAuth in the credential vault) —
+  GSC import is done (`routes/integrations.ts`); GA4 is still just a code
+  comment ("GA4 and GBP later"), confirmed 2026-12-24.
+- Auto-fix flow: `seo_issues.auto_fixable` is set but nothing acts on it —
+  partly stale: 10 of 13 auto-fixable issue codes already get a real,
+  grounded AI-drafted fix (`/ai/seo-issue-fix/stream`), and as of 2026-12-24
+  that draft can be saved into `content_pages` (`seo/content-pages` now
+  carries `schema_jsonld` too). It still can't go live automatically —
+  `content_pages` has no public render route, and each business's real site
+  is external to Venturelyx, so "copy it onto the real page" stays manual
+  regardless of how much more is built here.
 - **AI Lead Generation** under Grow — outbound prospecting, distinct from
   today's inbound capture. Needs a compliance layer first (consent, suppression
   lists, opt-out: CAN-SPAM, TCPA, GDPR)
 - Agency layer — cross-client view for Venturelyx staff
-- Stripe billing and self-serve signup
-- AI Team runtime: one agent loop, one tool registry, six configured personas
+- ~~Stripe billing and self-serve signup~~ — done (checkout, webhooks, trial
+  onboarding all live), confirmed stale 2026-12-24.
+- ~~AI Team runtime: one agent loop, one tool registry, six configured
+  personas~~ — never built, and the user decided 2026-12-24 to leave it that
+  way rather than build it: `/ai-team` is a launcher + per-feature model/cost
+  admin console over 7 separately-built one-shot drafting endpoints (plus one
+  disclosed placeholder), not a shared agent loop or tool registry — the only
+  "tool" anywhere in the codebase is the model providers' own built-in web
+  search. Revisit only if the user raises it again; don't re-propose the
+  bigger build unprompted.
 - `seed_sites.py` still holds the old six-org list and would recreate the org
   splits if re-run
 - ~~`migrate.sh` should skip-and-warn on a checksum mismatch rather than
