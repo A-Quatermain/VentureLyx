@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { mutate } from 'swr';
 import {
   Megaphone, UsersThree, PaperPlaneTilt, Tray, WarningCircle, Flag,
-  EnvelopeSimple, Globe, Play, Pause, CheckCircle, Archive, Trash, ArrowRight, UploadSimple,
+  EnvelopeSimple, Globe, Play, Pause, CheckCircle, XCircle, Archive, Trash, ArrowRight, UploadSimple, ShieldCheck,
 } from '@phosphor-icons/react';
 import { useApi, useRole, atLeast } from '@/lib/useApi';
 import { apiFetch, ApiError } from '@/lib/api';
@@ -327,6 +327,62 @@ export default function GrowPage() {
           tone={complaintOver ? 'destructive' : 'success'}
         />
       </Stagger>
+
+      <Card className="mt-4 p-0">
+        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="flex items-center gap-2">
+            <ShieldCheck size={16} className="text-muted-foreground" />
+            <p className="text-sm font-semibold">Deliverability</p>
+          </div>
+          <Link href="/grow/sending" className="text-xs text-primary hover:underline">
+            Settings →
+          </Link>
+        </div>
+        {stats.sending_domains.length === 0 ? (
+          <p className="p-4 text-sm text-muted-foreground">
+            No sending domain configured yet —{' '}
+            <Link href="/grow/sending" className="text-primary hover:underline">set one up</Link>.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {stats.sending_domains.map((d) => {
+              const fullyVerified = d.spf_ok && d.dkim_ok && d.dmarc_ok;
+              return (
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm">{d.domain}</span>
+                    {!d.enabled && (
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${toneSoft.muted}`}>Paused</span>
+                    )}
+                  </div>
+                  {d.verified_at ? (
+                    <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                      <span className="flex items-center gap-1">
+                        {d.spf_ok ? <CheckCircle size={14} weight="fill" className="text-success" /> : <XCircle size={14} weight="fill" className="text-destructive" />} SPF
+                      </span>
+                      <span className="flex items-center gap-1">
+                        {d.dkim_ok ? <CheckCircle size={14} weight="fill" className="text-success" /> : <XCircle size={14} weight="fill" className="text-destructive" />} DKIM
+                      </span>
+                      <span className="flex items-center gap-1">
+                        {d.dmarc_ok ? <CheckCircle size={14} weight="fill" className="text-success" /> : <XCircle size={14} weight="fill" className="text-destructive" />} DMARC
+                      </span>
+                      {!fullyVerified && (
+                        <Link href="/grow/sending" className="font-medium text-destructive hover:underline">
+                          Needs attention
+                        </Link>
+                      )}
+                    </div>
+                  ) : (
+                    <Link href="/grow/sending" className="text-xs font-medium text-primary hover:underline">
+                      Not verified yet
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
 
       <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Card className="p-4">

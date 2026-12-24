@@ -1079,6 +1079,8 @@ export interface GrowMailbox {
   // this to explain up front why the address field is locked, rather than
   // only surfacing it after a failed save.
   has_message_history: boolean;
+  health_steps_down: number;
+  health_reason: string | null;
 }
 
 export interface GrowSmtpTestResult {
@@ -1601,6 +1603,16 @@ export interface GrowDomainCapacity {
   remaining: number;
 }
 
+export interface GrowStatsSendingDomain {
+  id: string;
+  domain: string;
+  enabled: boolean;
+  spf_ok: boolean;
+  dkim_ok: boolean;
+  dmarc_ok: boolean;
+  verified_at: string | null;
+}
+
 export interface GrowStats {
   sent_today: number;
   queue_depth: number;
@@ -1609,6 +1621,7 @@ export interface GrowStats {
   bounce_threshold: number;
   complaint_rate: number;
   complaint_threshold: number;
+  sending_domains: GrowStatsSendingDomain[];
   mailbox_capacity: GrowMailboxCapacity[];
   domain_capacity: GrowDomainCapacity[];
 }

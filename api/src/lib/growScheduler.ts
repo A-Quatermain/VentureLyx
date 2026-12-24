@@ -48,9 +48,42 @@
 import type { Querier } from './db.js';
 import { getSenderProfile, render, renderSenderFields } from './growTemplate.js';
 import { isWeekend, todayInTimezone } from './growSchedule.js';
+import { audit } from './auth.js';
+import { orgOwnerEmails } from './leadAlert.js';
+import { sendEmail } from './email.js';
+import { campaignAutoPausedEmail } from './emailTemplates.js';
+
+const APP_BASE_URL = process.env.APP_BASE_URL ?? 'https://app.venturelyx.com';
+
+/** Owner notification + audit trail for an auto-pause — split out of
+ *  planOrgCampaigns() so a notification failure (bad SMTP config, say)
+ *  can never stop the pause itself from taking effect; best-effort,
+ *  same spirit as lib/leadIntake.ts's post-commit dispatch. */
+async function notifyCampaignAutoPaused(
+  q: Querier, orgId: string, campaign: GrowCampaign, reason: string,
+): Promise<void> {
+  await audit(q, {
+    orgId, actorUser: null, action: 'grow_campaigns.auto_paused',
+    entityType: 'grow_campaigns', entityId: campaign.id,
+    diff: { name: campaign.name, reason },
+  });
+  try {
+    const emails = await orgOwnerEmails(q, orgId);
+    if (emails.length === 0) return;
+    const resumeUrl = `${APP_BASE_URL}/grow/campaigns/${campaign.id}`;
+    const { subject, html, text } = campaignAutoPausedEmail(campaign.name, reason, resumeUrl);
+    await Promise.all(
+      emails.map((to) => sendEmail(q, { to, subject, html, text, template: 'grow_campaign_auto_paused', orgId })),
+    );
+  } catch (err) {
+    // Swallow — the audit row above is the durable record even if the
+    // email never lands (e.g. staging has no SMTP configured at all).
+    console.error('notifyCampaignAutoPaused: email failed', err);
+  }
+}
 
 export const BOUNCE_PAUSE_RATE = 0.03;    // 3% hard bounces
-export const COMPLAINT_PAUSE_RATE = 0.003; // 0.3% — Gmail/Microsoft draw the line here
+export const COMPLAINT_PAUSE_RATE = 0.001; // 0.1% — tightened 2026-12-24 per the deliverability-guardrails brief
 export const MIN_SAMPLE = 50;              // don't judge a campaign on its first few sends
 // Rolling, not lifetime — a campaign with months of healthy sending and one
 // bad week used to read as "1% lifetime," never crossing the trip rate no
@@ -611,7 +644,7 @@ async function commitCampaignPlan(
  *  across campaigns is new, and the reason this exists (see this file's
  *  header). */
 export async function planOrgCampaigns(
-  q: Querier, now: Date = new Date(),
+  q: Querier, orgId: string, now: Date = new Date(),
 ): Promise<Map<string, PlanTickResult>> {
   const results = new Map<string, PlanTickResult>();
 
@@ -639,6 +672,7 @@ export async function planOrgCampaigns(
     const halt = await circuitBreaker(q, campaign);
     if (halt) {
       await q.exec(`UPDATE grow_campaigns SET status = 'paused', pause_reason = $2 WHERE id = $1`, [campaign.id, halt]);
+      await notifyCampaignAutoPaused(q, orgId, campaign, halt);
       results.set(campaign.id, { queued: 0, reason: halt, paused: true });
       continue;
     }

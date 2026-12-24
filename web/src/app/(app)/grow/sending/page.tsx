@@ -672,6 +672,11 @@ function MailboxRow({ mailbox, canEdit }: { mailbox: GrowMailbox; canEdit: boole
                 reaches {mailbox.steady_cap}/day on {new Date(mailbox.steady_cap_date).toLocaleDateString()}
               </p>
             )}
+            {mailbox.health_steps_down > 0 && (
+              <p className="text-[11px] font-medium text-warning" title={mailbox.health_reason ?? undefined}>
+                held {mailbox.health_steps_down} step{mailbox.health_steps_down > 1 ? 's' : ''} down
+              </p>
+            )}
           </div>
           <span className={`rounded-full px-2.5 py-1 text-xs font-medium uppercase tracking-wide ${toneSoft[MAILBOX_STATUS_TONE[mailbox.status] ?? 'muted']}`}>
             {mailbox.status}

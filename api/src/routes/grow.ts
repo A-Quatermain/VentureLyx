@@ -1705,13 +1705,15 @@ export default async function growRoutes(app: FastifyInstance) {
         username: string; warmup_started_on: string | null; steady_cap: number; status: string;
         last_health_at: string | null; created_at: string; updated_at: string;
         domain: string; daily_cap: number; has_message_history: boolean;
+        health_steps_down: number; health_reason: string | null;
       }>(
         `SELECT m.id, m.domain_id, m.address, m.from_name, m.reply_to, m.smtp_host, m.smtp_port,
                 m.imap_host, m.imap_port, m.username, m.warmup_started_on, m.steady_cap, m.status,
                 m.last_health_at, m.created_at, m.updated_at,
                 d.domain,
                 grow_mailbox_daily_cap(m.*, CURRENT_DATE) AS daily_cap,
-                EXISTS (SELECT 1 FROM grow_messages msg WHERE msg.mailbox_id = m.id) AS has_message_history
+                EXISTS (SELECT 1 FROM grow_messages msg WHERE msg.mailbox_id = m.id) AS has_message_history,
+                m.health_steps_down, m.health_reason
            FROM grow_mailboxes m
            JOIN grow_sending_domains d ON d.id = m.domain_id
           ORDER BY m.created_at`,
@@ -3682,6 +3684,18 @@ export default async function growRoutes(app: FastifyInstance) {
         [tz],
       );
 
+      // Deliverability-at-a-glance for the dashboard card — the full
+      // per-record expected-value/fix-instructions view stays on
+      // Settings (/grow/sending); this is just "how many domains need
+      // attention right now."
+      const sendingDomains = await q.rows<{
+        id: string; domain: string; enabled: boolean;
+        spf_ok: boolean; dkim_ok: boolean; dmarc_ok: boolean; verified_at: string | null;
+      }>(
+        `SELECT id, domain, enabled, spf_ok, dkim_ok, dmarc_ok, verified_at
+           FROM grow_sending_domains ORDER BY domain`,
+      );
+
       return {
         sent_today: sentToday?.n ?? 0,
         queue_depth: queue?.n ?? 0,
@@ -3690,6 +3704,7 @@ export default async function growRoutes(app: FastifyInstance) {
         bounce_threshold: BOUNCE_PAUSE_RATE,
         complaint_rate: complaintRate,
         complaint_threshold: COMPLAINT_PAUSE_RATE,
+        sending_domains: sendingDomains,
         mailbox_capacity: mailboxes.map((m) => ({
           id: m.id, address: m.address, status: m.status,
           cap: m.cap, sent_today: m.sent_today,

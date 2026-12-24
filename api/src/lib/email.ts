@@ -97,7 +97,8 @@ export type EmailTemplate =
   | 'data_export_ready' | 'data_export_failed'
   | 'org_deletion_scheduled' | 'org_restored' | 'account_deleted'
   | 'uptime_down' | 'uptime_recovered'
-  | 'appointment_confirmation' | 'appointment_reminder' | 'appointment_cancelled';
+  | 'appointment_confirmation' | 'appointment_reminder' | 'appointment_cancelled'
+  | 'grow_campaign_auto_paused';
 
 export interface SendEmailInput {
   to: string;

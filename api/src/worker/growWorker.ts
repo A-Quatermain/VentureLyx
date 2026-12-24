@@ -163,7 +163,7 @@ async function runPlanningPass(): Promise<void> {
         // and recorded per-campaign there, so this catch is only for
         // anything that escapes that (the campaign fetch above, the
         // mailbox-pool read, the allocator itself).
-        const results = await planOrgCampaigns(q);
+        const results = await planOrgCampaigns(q, orgId);
         for (const campaign of campaigns) {
           const result = results.get(campaign.id);
           if (result && (result.queued > 0 || result.paused)) {

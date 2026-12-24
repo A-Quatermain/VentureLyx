@@ -126,7 +126,7 @@ async function main() {
     check("org A's own proposed-action count is 0 even though org B has one", count === 0, `count ${count}`);
 
     console.log('\n-- growScheduler planning pass (lib/growScheduler.ts planOrgCampaigns) --');
-    const plan = await run((q) => planOrgCampaigns(q));
+    const plan = await run((q) => planOrgCampaigns(q, orgA));
     check("org A's campaign plan never mentions org B's campaign id", !plan.has(campaignB));
     check("org A's campaign plan is empty (A has no campaigns of its own)", plan.size === 0,
       `${plan.size} entrie(s)`);

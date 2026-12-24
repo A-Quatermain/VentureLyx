@@ -335,6 +335,20 @@ export function uptimeRecoveredEmail(target: string): RenderedEmail {
   };
 }
 
+export function campaignAutoPausedEmail(campaignName: string, reason: string, resumeUrl: string): RenderedEmail {
+  return {
+    subject: `Paused: ${campaignName}`,
+    html: layout(`
+      <p>Your campaign <strong>${escapeHtml(campaignName)}</strong> has been automatically paused to protect your sending reputation.</p>
+      <p style="color:#6b7280;font-size:13px;">${escapeHtml(reason)}</p>
+      <p>No more messages will go out from this campaign until you review it and resume it yourself.</p>
+      ${button('Review and resume', resumeUrl)}
+    `),
+    text: `Your campaign "${campaignName}" has been automatically paused to protect your sending reputation.\n\n` +
+      `${reason}\n\nNo more messages will go out until you review it and resume it yourself: ${resumeUrl}`,
+  };
+}
+
 // The three appointment emails below all interpolate a booker's own
 // name/notes — a stranger's form submission, same trust level as the lead
 // templates above — so every dynamic field runs through escapeHtml.
