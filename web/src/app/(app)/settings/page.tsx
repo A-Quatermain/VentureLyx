@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { mutate } from 'swr';
-import { Cpu, Key, ChartBar, CaretDown, MapPin, MagnifyingGlass, TrendUp, UploadSimple, ArrowRight, UsersThree, ShieldCheck, Star, Database } from '@phosphor-icons/react';
+import { Cpu, Key, ChartBar, CaretDown, MapPin, MagnifyingGlass, TrendUp, UploadSimple, ArrowRight, UsersThree, ShieldCheck, Star, Database, Bell } from '@phosphor-icons/react';
 import { useApi, useRole, atLeast } from '@/lib/useApi';
 import { apiFetch, ApiError } from '@/lib/api';
 import { API_BASE } from '@/lib/config';
@@ -13,7 +13,7 @@ import type {
   OperateIntakeKey, OperateIntakeKeyCreated, LeadSourceSettingsResponse, LeadSourceStateSettings,
   LeadSourceStateSupport, LeadSourceProviderKey, LeadSourceNationwideProvider, LeadResponseSettings,
   EmailVerifyProviderKey, EmailVerifyOverview, EmailVerifyProviderKind,
-  MetaCapiIntegration, ReviewSettings,
+  MetaCapiIntegration, ReviewSettings, PushPreferences,
 } from '@/lib/types';
 import type { MeResponse } from '@/lib/types';
 import { PageHeader } from '@/components/Primitives';
@@ -26,6 +26,7 @@ import { ServiceAreaForm, BLANK_CITY, realCities, type ServiceAreaValues } from 
 import {
   GrowSenderProfileForm, realProductUrls, type GrowSenderProfileValues,
 } from '@/components/GrowSenderProfileForm';
+import { enablePush, disablePush, pushSupported } from '@/lib/push';
 
 const ORG_KEY = '/orgs/current';
 const AI_SETTINGS_KEY = '/settings/ai';
@@ -75,6 +76,7 @@ export default function SettingsPage() {
         <EmailVerifyProvidersCard />
         <OperateIntakeKeysCard canEdit={canEdit} />
         <LeadResponseSettingsCard canEdit={canEdit} orgName={org?.name ?? 'your business'} />
+        <PushNotificationsCard />
         <ReviewsSettingsCard canEdit={canEdit} />
         <GscCard canEdit={canEdit} />
         <MetaCapiCard canEdit={canEdit} />
@@ -1761,6 +1763,104 @@ function LeadResponseSettingsCard({ canEdit, orgName }: { canEdit: boolean; orgN
           {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
         </fieldset>
       )}
+    </Card>
+  );
+}
+
+const PUSH_PREFS_KEY = '/push/preferences';
+
+const PUSH_TOGGLES: Array<{ key: keyof Omit<PushPreferences, 'subscribed'>; label: string; hint: string }> = [
+  { key: 'notify_new_lead', label: 'New lead', hint: 'Any new lead, from a form, your website, or added by hand.' },
+  { key: 'notify_high_value_lead', label: 'High-value lead', hint: 'A lead at or above your high-priority budget threshold.' },
+  { key: 'notify_approval_pending', label: 'Actions waiting for approval', hint: "Once a day, when Build has drafts in your Approval Inbox." },
+];
+
+// Per-device, not per-org-setting — this is this browser asking the OS
+// for permission to show notifications, so it lives in Settings but
+// isn't gated on canEdit/role the way everything else on this page is.
+function PushNotificationsCard() {
+  const { data, isLoading } = useApi<PushPreferences>(PUSH_PREFS_KEY);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const supported = pushSupported();
+
+  async function onEnable() {
+    setBusy(true);
+    setError(null);
+    try {
+      await enablePush();
+      await mutate(PUSH_PREFS_KEY);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not enable push notifications.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onDisable() {
+    setBusy(true);
+    setError(null);
+    try {
+      await disablePush();
+      await mutate(PUSH_PREFS_KEY);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not turn off push notifications.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onToggle(key: keyof Omit<PushPreferences, 'subscribed'>, value: boolean) {
+    setError(null);
+    try {
+      await apiFetch(PUSH_PREFS_KEY, { method: 'PATCH', body: JSON.stringify({ [key]: value }) });
+      await mutate(PUSH_PREFS_KEY);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not save that.');
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center gap-2">
+        <Bell size={18} className="text-primary" />
+        <p className="font-display text-lg font-bold tracking-tight">Push notifications</p>
+      </div>
+      <p className="mb-4 text-xs text-muted-foreground">
+        Opt in on this device to get a notification the moment something needs your attention —
+        no app install beyond adding Venturelyx to your home screen.
+      </p>
+
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : !supported ? (
+        <p className="text-sm text-muted-foreground">Not supported in this browser.</p>
+      ) : !data?.subscribed ? (
+        <Button onClick={onEnable} disabled={busy}>
+          {busy ? 'Enabling…' : 'Enable push notifications on this device'}
+        </Button>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {PUSH_TOGGLES.map((t) => (
+            <label key={t.key} className="flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
+              <span>
+                <span className="text-sm font-medium">{t.label}</span>
+                <span className="block text-xs text-muted-foreground">{t.hint}</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={data[t.key]}
+                onChange={(e) => onToggle(t.key, e.target.checked)}
+                className="h-5 w-5 shrink-0 rounded border-border accent-[hsl(var(--primary))]"
+              />
+            </label>
+          ))}
+          <Button variant="ghost" onClick={onDisable} disabled={busy} className="mt-1 w-fit">
+            {busy ? 'Turning off…' : 'Turn off on this device'}
+          </Button>
+        </div>
+      )}
+      {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
     </Card>
   );
 }

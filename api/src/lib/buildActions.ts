@@ -21,6 +21,7 @@ import type { Querier } from './db.js';
 import { logTimeline } from './timeline.js';
 import { sendEmail } from './email.js';
 import { buildActionEmail, buildDigestEmail } from './emailTemplates.js';
+import { sendPushToOrgUsers } from './webPush.js';
 import { resolveAIContext, completeAI, logAiUsage } from './ai.js';
 import { buildFollowupPrompt, buildReviewResponsePrompt } from '../routes/ai.js';
 import { sendReviewRequest, defaultDraft } from '../routes/reviews.js';
@@ -350,6 +351,11 @@ export async function sendMorningDigestIfNeeded(q: Querier, orgId: string, appBa
   for (const owner of owners) {
     await sendEmail(q, { to: owner.email, subject, html, text, template: 'build_digest', orgId });
   }
+  await sendPushToOrgUsers(orgId, 'approval_pending', {
+    title: 'Approval Inbox',
+    body: count === 1 ? '1 action is waiting for your approval.' : `${count} actions are waiting for your approval.`,
+    url: `${appBaseUrl}/build`,
+  });
 
   await q.exec(
     `UPDATE organizations SET settings = jsonb_set(coalesce(settings,'{}'::jsonb), '{build_digest_last_sent_date}', to_jsonb($2::text))

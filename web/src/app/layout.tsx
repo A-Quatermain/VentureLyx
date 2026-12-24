@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import Script from 'next/script';
 import '@/styles/globals.css';
@@ -50,6 +50,13 @@ export const metadata: Metadata = {
   // noindex and don't set their own OG images.
   metadataBase: new URL(SITE_URL),
   title: 'Venturelyx — Command Center',
+  manifest: '/manifest.json',
+  appleWebApp: { title: 'Venturelyx', statusBarStyle: 'default' },
+  icons: { apple: '/icons/pwa-192.png' },
+};
+
+export const viewport: Viewport = {
+  themeColor: '#0047ff',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -86,6 +93,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               }
             }
           }catch(e){}`}
+        </Script>
+        {/* PWA installability + the one listener web push notifications
+            need (sw.js's own 'push' handler) — registered app-wide since
+            both the marketing site and the authenticated app share this
+            root layout, same as the two scripts above. afterInteractive
+            (not beforeInteractive): this isn't needed before first
+            paint, and service worker registration is explicitly not
+            something to block hydration on. */}
+        <Script id="sw-register" strategy="afterInteractive">
+          {`try{if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js')}}catch(e){}`}
         </Script>
         {children}
       </body>

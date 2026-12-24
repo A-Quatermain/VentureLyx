@@ -11,6 +11,7 @@
 import type { Querier } from './db.js';
 import { sendEmail } from './email.js';
 import { leadOwnerAlertEmail } from './emailTemplates.js';
+import { sendPushToOrgUsers } from './webPush.js';
 
 const APP_BASE_URL = process.env.APP_BASE_URL ?? 'https://app.venturelyx.com';
 
@@ -27,6 +28,21 @@ export async function orgOwnerEmails(q: Querier, orgId: string): Promise<string[
 export async function sendInstantLeadAlert(q: Querier, orgId: string, input: {
   partyId: string; name: string; source: string; message: string | null; isHighValue?: boolean;
 }): Promise<void> {
+  const leadUrl = `${APP_BASE_URL}/operate/customers/${input.partyId}`;
+
+  // Push is a separate, per-user opt-in channel (Part 5 of the
+  // 2026-12-24 brief) from the org-wide "Instant owner alert" email
+  // setting below — a member who turned on push for new leads gets it
+  // regardless of that org-level email toggle, since push was an
+  // explicit choice this specific person made, not an org policy.
+  await sendPushToOrgUsers(orgId, 'new_lead', {
+    title: input.isHighValue ? 'New high-value lead' : 'New lead',
+    body: input.name, url: leadUrl,
+  });
+  if (input.isHighValue) {
+    await sendPushToOrgUsers(orgId, 'high_value_lead', { title: 'New high-value lead', body: input.name, url: leadUrl });
+  }
+
   const org = await q.one<{ settings: Record<string, unknown> | null }>(
     `SELECT settings FROM organizations WHERE id = $1`, [orgId],
   );
@@ -38,7 +54,6 @@ export async function sendInstantLeadAlert(q: Querier, orgId: string, input: {
   const emails = await orgOwnerEmails(q, orgId);
   if (emails.length === 0) return;
 
-  const leadUrl = `${APP_BASE_URL}/operate/customers/${input.partyId}`;
   const { subject, html, text } = leadOwnerAlertEmail({
     name: input.name, source: input.source, message: input.message, leadUrl, isHighValue: input.isHighValue,
   });

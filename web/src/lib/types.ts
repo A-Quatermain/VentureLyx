@@ -1979,6 +1979,13 @@ export interface AdminSummary {
   waitlistNewCount: number;
 }
 
+export interface PushPreferences {
+  subscribed: boolean;
+  notify_new_lead: boolean;
+  notify_high_value_lead: boolean;
+  notify_approval_pending: boolean;
+}
+
 export interface AdminMetrics {
   signups_by_day: { day: string; count: number }[];
   active_trials: number;
