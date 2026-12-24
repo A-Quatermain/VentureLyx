@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch, ApiError } from '@/lib/api';
+import { getStoredAttribution } from '@/lib/attribution';
 import type { CreateOrgResponse, SeoHealthDetail } from '@/lib/types';
 import { Button } from '@/components/ui/Button';
 import { BusinessProfileForm, type BusinessProfileValues } from '@/components/BusinessProfileForm';
@@ -93,6 +94,7 @@ export default function OnboardingPage() {
     setError(null);
     setBusy(true);
     try {
+      const attribution = getStoredAttribution();
       const org = await apiFetch<CreateOrgResponse>('/orgs', {
         method: 'POST',
         body: JSON.stringify({
@@ -100,6 +102,9 @@ export default function OnboardingPage() {
           website_url: profile.website_url.trim() || null,
           vertical: profile.vertical.trim() || null,
           service_area: profile.service_area.trim() || null,
+          utm_source: attribution?.utm_source ?? null,
+          utm_medium: attribution?.utm_medium ?? null,
+          utm_campaign: attribution?.utm_campaign ?? null,
         }),
       });
 

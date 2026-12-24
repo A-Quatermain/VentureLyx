@@ -24,6 +24,7 @@ import growthScanRoutes from './routes/growthScans.js';
 import setupRoutes from './routes/setup.js';
 import billingRoutes from './routes/billing.js';
 import adminBillingRoutes from './routes/adminBilling.js';
+import adminMetricsRoutes from './routes/adminMetrics.js';
 import operateIntakeRoutes from './routes/operateIntake.js';
 import leadSourceRoutes from './routes/leadsource.js';
 import publicLeadSourceRoutes from './routes/publicLeadsource.js';
@@ -187,6 +188,7 @@ await app.register(growRoutes, { prefix: '/v1' });
 await app.register(billingRoutes, { prefix: '/v1' });
 await app.register(adminRoutes, { prefix: '/v1' });
 await app.register(adminBillingRoutes, { prefix: '/v1' });
+await app.register(adminMetricsRoutes, { prefix: '/v1' });
 await app.register(waitlistRoutes, { prefix: '/v1' });
 // Public, no auth — exposes a couple of non-sensitive booleans so pages
 // can react to admin toggles before anyone's logged in: the marketing

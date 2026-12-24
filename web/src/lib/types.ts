@@ -1979,6 +1979,18 @@ export interface AdminSummary {
   waitlistNewCount: number;
 }
 
+export interface AdminMetrics {
+  signups_by_day: { day: string; count: number }[];
+  active_trials: number;
+  trial_to_paid: { resolved: number; converted: number; rate: number | null };
+  mrr: { amount_cents: number | null; active_subscribers: number; error: string | null };
+  churn: { canceled_this_month: number; active_base: number; rate: number | null };
+  active_orgs: number;
+  module_usage: { module: string; org_count: number }[];
+  approval_actions_by_day: { day: string; count: number }[];
+  attribution: { source: string; signups: number; trials: number; paid: number }[];
+}
+
 export interface CronHealthEntry {
   job_name: string;
   last_attempt_at: string | null;

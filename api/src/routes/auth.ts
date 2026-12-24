@@ -213,6 +213,13 @@ export default async function authRoutes(app: FastifyInstance) {
       website_url: z.string().trim().url().nullable().optional(),
       vertical: z.string().trim().min(1).max(100).nullable().optional(),
       service_area: z.string().trim().max(200).nullable().optional(),
+      // First-touch attribution, read back from the browser's own
+      // localStorage by web/src/lib/attribution.ts — never derived or
+      // guessed server-side, so an org this owner creates without ever
+      // having a utm_* link just has none, honestly.
+      utm_source: z.string().trim().max(200).nullable().optional(),
+      utm_medium: z.string().trim().max(200).nullable().optional(),
+      utm_campaign: z.string().trim().max(200).nullable().optional(),
     }).parse(req.body);
 
     const baseSlug = slugify(body.name);
@@ -227,13 +234,17 @@ export default async function authRoutes(app: FastifyInstance) {
       if (collision) slug = `${baseSlug}-${randomBytes(3).toString('hex')}`;
 
       const org = await q.one<{ id: string; name: string; slug: string }>(
-        `INSERT INTO organizations (slug, name, vertical, website_url, status, settings, created_by)
+        `INSERT INTO organizations (slug, name, vertical, website_url, status, settings, created_by,
+                                     utm_source, utm_medium, utm_campaign)
          VALUES ($1,$2,$3,$4,'onboarding',
                  CASE WHEN $5::text IS NULL THEN '{}'::jsonb
                       ELSE jsonb_build_object('service_area', $5::text) END,
-                 $6)
+                 $6, $7, $8, $9)
          RETURNING id, name, slug`,
-        [slug, body.name, body.vertical ?? null, body.website_url ?? null, body.service_area ?? null, sess.user_id],
+        [
+          slug, body.name, body.vertical ?? null, body.website_url ?? null, body.service_area ?? null, sess.user_id,
+          body.utm_source ?? null, body.utm_medium ?? null, body.utm_campaign ?? null,
+        ],
       );
       const orgId = org!.id;
 

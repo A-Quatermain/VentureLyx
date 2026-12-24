@@ -70,6 +70,23 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Script id="theme-init" strategy="beforeInteractive">
           {`try{if(localStorage.getItem('theme')==='dark'){document.documentElement.classList.add('dark')}}catch(e){}`}
         </Script>
+        {/* First-touch UTM capture — only writes if nothing is stored yet,
+            so a later visit through a different link never overwrites
+            whichever campaign first brought this visitor here. Read back
+            by lib/attribution.ts at actual signup time (onboarding's
+            POST /orgs), not at /auth/register — see that migration's
+            own header for why. */}
+        <Script id="attribution-init" strategy="beforeInteractive">
+          {`try{
+            if(!localStorage.getItem('vx_attribution')){
+              var p=new URLSearchParams(location.search);
+              var s=p.get('utm_source'),m=p.get('utm_medium'),c=p.get('utm_campaign');
+              if(s||m||c){
+                localStorage.setItem('vx_attribution',JSON.stringify({utm_source:s,utm_medium:m,utm_campaign:c}));
+              }
+            }
+          }catch(e){}`}
+        </Script>
         {children}
       </body>
     </html>
