@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { mutate } from 'swr';
 import {
-  Globe, Buildings, MapPin, Tag, MagnifyingGlass, Users, ClipboardText, Receipt, Briefcase,
+  Buildings, EnvelopeSimple, Star, CalendarCheck, UsersThree, Bell, MagnifyingGlass,
   CheckCircle, CircleDashed, ArrowRight,
 } from '@phosphor-icons/react';
 import { useApi, useRole, atLeast } from '@/lib/useApi';
@@ -18,91 +18,66 @@ interface StepMeta {
   key: SetupStepKey;
   label: string;
   reason: string;
-  icon: typeof Globe;
+  icon: typeof Buildings;
   cta: string;
   href: (primarySiteId: string | null) => string;
-  /** Can be marked "not doing this one" instead of completed — see
-   *  api/src/routes/setup.ts's SKIPPABLE_STEPS. */
-  skippable?: boolean;
 }
 
-// Wording matches what was asked for verbatim where given; the two steps
-// without a quoted reason (business, review) get one written in the same
-// voice.
 const STEP_META: StepMeta[] = [
   {
-    key: 'website',
-    label: 'Add your website',
-    reason: 'We scan it and find what’s missing.',
-    icon: Globe,
-    cta: 'Add site',
-    href: () => '/scaleseo?add=1',
-  },
-  {
-    key: 'business',
-    label: 'Confirm your business details',
-    reason: 'Keeps every report and recommendation grounded in the right business.',
+    key: 'company_profile',
+    label: 'Complete your company profile',
+    reason: 'Company memory keeps every AI-written reply, proposal, and auto-reply grounded in your real business.',
     icon: Buildings,
+    cta: 'Fill it in',
+    href: () => '/settings/company-memory',
+  },
+  {
+    key: 'lead_capture',
+    label: 'Add a lead form or connect a website',
+    reason: 'A hosted lead form or a connected site is how new leads start reaching you automatically.',
+    icon: EnvelopeSimple,
+    cta: 'Add a form',
+    href: () => '/operate/forms',
+  },
+  {
+    key: 'google_review',
+    label: 'Add a Google review link',
+    reason: 'This is the link customers are sent whenever you ask them for a review.',
+    icon: Star,
+    cta: 'Add link',
+    href: () => '/settings#reviews',
+  },
+  {
+    key: 'booking_page',
+    label: 'Set up your booking page',
+    reason: 'Add at least one appointment type so customers (and your team) can actually book time with you.',
+    icon: CalendarCheck,
+    cta: 'Set up booking',
+    href: () => '/operate/appointments/settings',
+  },
+  {
+    key: 'invite_teammate',
+    label: 'Invite a teammate',
+    reason: 'Bring in whoever else should see leads, jobs, or the Approval Inbox.',
+    icon: UsersThree,
+    cta: 'Invite',
+    href: () => '/settings/team',
+  },
+  {
+    key: 'lead_alerts',
+    label: 'Turn on instant lead alerts',
+    reason: 'Get emailed the moment a new lead comes in — speed is what turns a lead into a customer.',
+    icon: Bell,
     cta: 'Review',
-    href: () => '/settings#business',
+    href: () => '/settings#lead-response',
   },
   {
-    key: 'cities',
-    label: 'Add the cities you serve',
-    reason: 'This is what finds your coverage gaps.',
-    icon: MapPin,
-    cta: 'Add cities',
-    href: () => '/settings#service-area',
-  },
-  {
-    key: 'services',
-    label: 'Add the services you sell',
-    reason: 'Crossed with your cities, this is your opportunity map.',
-    icon: Tag,
-    cta: 'Add services',
-    href: () => '/operate/catalog',
-  },
-  {
-    key: 'gsc',
-    label: 'Connect Google Search Console',
-    reason: 'Real search data, optional.',
+    key: 'growth_scan',
+    label: 'Run a Growth Scan on your own site',
+    reason: 'See what Venturelyx finds on your own website before you show anyone else.',
     icon: MagnifyingGlass,
-    cta: 'Connect',
-    href: () => '/settings#gsc',
-  },
-  {
-    key: 'customers',
-    label: 'Import customers',
-    reason: 'CSV import or manual — this makes revenue tracking work.',
-    icon: Users,
-    cta: 'Import customers',
-    href: () => '/operate/customers/import',
-    skippable: true,
-  },
-  {
-    key: 'invoices',
-    label: 'Import invoices',
-    reason: 'Bring in your current-year invoices so revenue and outstanding balances show up right away.',
-    icon: Receipt,
-    cta: 'Import invoices',
-    href: () => '/operate/invoices/import',
-    skippable: true,
-  },
-  {
-    key: 'jobs',
-    label: 'Import open jobs',
-    reason: 'Bring in whatever you have scheduled so the Jobs board isn’t starting from zero.',
-    icon: Briefcase,
-    cta: 'Import jobs',
-    href: () => '/operate/jobs/import',
-    skippable: true,
-  },
-  {
-    key: 'review',
-    label: 'Review your first scan results',
-    reason: 'See what Venturelyx already found — this is the moment you decide if it’s worth your time.',
-    icon: ClipboardText,
-    cta: 'Review',
+    cta: 'Run a scan',
     href: (siteId) => (siteId ? `/scaleseo/${siteId}` : '/scaleseo'),
   },
 ];
@@ -110,9 +85,9 @@ const STEP_META: StepMeta[] = [
 // Pinned to Command Center until every step is done, then dismissible — a
 // new org with nothing set up yet should never land on a dashboard that
 // just looks empty or broken. Progress is read live from /setup/progress
-// (five of seven steps are derived from real data, not a stored flag — see
-// api/src/routes/setup.ts), so this always reflects the org's actual state,
-// not a one-time snapshot.
+// (every step is derived from real data except lead_alerts, a genuine
+// setting — see api/src/routes/setup.ts), so this always reflects the
+// org's actual state, not a one-time snapshot.
 export function SetupChecklist() {
   const router = useRouter();
   const role = useRole();
@@ -137,18 +112,7 @@ export function SetupChecklist() {
   }
 
   function onStepClick(step: StepMeta) {
-    if (step.key === 'review') {
-      // Fire-and-forget — the step still navigates immediately even if this
-      // is slow or fails; being a beat late to show as "done" isn't worth
-      // blocking on.
-      apiFetch('/setup/mark-reviewed', { method: 'POST' }).then(() => mutate(PROGRESS_KEY));
-    }
     router.push(step.href(primarySite?.id ?? null));
-  }
-
-  async function onStepSkip(key: SetupStepKey) {
-    await apiFetch('/setup/skip', { method: 'POST', body: JSON.stringify({ key }) });
-    await mutate(PROGRESS_KEY);
   }
 
   return (
@@ -182,11 +146,10 @@ export function SetupChecklist() {
         {STEP_META.map((step) => {
           const s = progress.steps.find((st) => st.key === step.key);
           const done = s?.done ?? false;
-          const skipped = s?.skipped ?? false;
           return (
             <li key={step.key} className="flex items-center gap-3 px-6 py-3">
               {done ? (
-                <CheckCircle size={20} weight="fill" className={`shrink-0 ${skipped ? 'text-muted-foreground/60' : 'text-success'}`} />
+                <CheckCircle size={20} weight="fill" className="shrink-0 text-success" />
               ) : (
                 <CircleDashed size={20} className="shrink-0 text-muted-foreground/40" />
               )}
@@ -195,27 +158,17 @@ export function SetupChecklist() {
               </div>
               <div className="min-w-0 flex-1">
                 <p className={`text-sm font-medium ${done ? 'text-muted-foreground' : 'text-foreground'}`}>
-                  {step.label}{skipped && ' — skipped'}
+                  {step.label}
                 </p>
                 <p className="text-xs text-muted-foreground">{step.reason}</p>
               </div>
               {!done && (
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    onClick={() => onStepClick(step)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-medium transition-colors hover:bg-muted"
-                  >
-                    {step.cta} <ArrowRight size={12} weight="bold" />
-                  </button>
-                  {step.skippable && (
-                    <button
-                      onClick={() => onStepSkip(step.key)}
-                      className="text-xs font-medium text-muted-foreground hover:text-foreground"
-                    >
-                      Skip
-                    </button>
-                  )}
-                </div>
+                <button
+                  onClick={() => onStepClick(step)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-medium transition-colors hover:bg-muted"
+                >
+                  {step.cta} <ArrowRight size={12} weight="bold" />
+                </button>
               )}
             </li>
           );

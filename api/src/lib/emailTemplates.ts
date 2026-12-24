@@ -158,6 +158,31 @@ export function onboardingWelcomeEmail(orgName: string, setPasswordUrl: string):
   };
 }
 
+const TRIAL_NUDGE_SUBJECT: Record<1 | 3 | 6, string> = {
+  1: "Quick start: finish setting up {org}",
+  3: "A few steps left on your Venturelyx setup",
+  6: 'Your trial ends soon — finish setting up {org}',
+};
+
+export function trialNudgeEmail(
+  orgName: string, day: 1 | 3 | 6, unfinished: string[], checklistUrl: string,
+): RenderedEmail {
+  const subject = TRIAL_NUDGE_SUBJECT[day].replace('{org}', orgName);
+  const items = unfinished.map((label) => `<li>${escapeHtml(label)}</li>`).join('');
+  const intro = day === 6
+    ? "Your trial wraps up soon — here's what's still worth doing before then:"
+    : "Here's what's still left on your getting-started checklist:";
+  return {
+    subject,
+    html: layout(`
+      <p>${intro}</p>
+      <ul style="padding-left:20px;margin:12px 0;">${items}</ul>
+      ${button('Finish setup', checklistUrl)}
+    `),
+    text: `${intro}\n\n${unfinished.map((l) => `- ${l}`).join('\n')}\n\n${checklistUrl}`,
+  };
+}
+
 // docs/specs/speed-to-lead.md's instant owner alert — name/source/message
 // are a stranger's own form submission, escaped before interpolation
 // (see escapeHtml's own comment above).

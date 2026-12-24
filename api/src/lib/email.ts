@@ -98,7 +98,7 @@ export type EmailTemplate =
   | 'org_deletion_scheduled' | 'org_restored' | 'account_deleted'
   | 'uptime_down' | 'uptime_recovered'
   | 'appointment_confirmation' | 'appointment_reminder' | 'appointment_cancelled'
-  | 'grow_campaign_auto_paused';
+  | 'grow_campaign_auto_paused' | 'trial_nudge';
 
 export interface SendEmailInput {
   to: string;

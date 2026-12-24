@@ -2118,12 +2118,12 @@ export interface AdminBillingSyncResult {
 
 // ---- Guided setup checklist ------------------------------------------------
 export type SetupStepKey =
-  | 'website' | 'business' | 'cities' | 'services' | 'gsc' | 'customers' | 'review' | 'invoices' | 'jobs';
+  | 'company_profile' | 'lead_capture' | 'google_review' | 'booking_page'
+  | 'invite_teammate' | 'lead_alerts' | 'growth_scan';
 
 export interface SetupStep {
   key: SetupStepKey;
   done: boolean;
-  skipped: boolean;
 }
 
 export interface SetupProgress {

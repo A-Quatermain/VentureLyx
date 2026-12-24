@@ -1663,7 +1663,7 @@ function LeadResponseSettingsCard({ canEdit, orgName }: { canEdit: boolean; orgN
   }
 
   return (
-    <Card className="p-6">
+    <Card id="lead-response" className="scroll-mt-20 p-6">
       <div className="mb-1 flex items-center gap-2">
         <ChartBar size={18} className="text-primary" />
         <p className="font-display text-lg font-bold tracking-tight">Lead response</p>
@@ -1799,7 +1799,7 @@ function ReviewsSettingsCard({ canEdit }: { canEdit: boolean }) {
   }
 
   return (
-    <Card className="p-6">
+    <Card id="reviews" className="scroll-mt-20 p-6">
       <div className="mb-1 flex items-center gap-2">
         <Star size={18} className="text-primary" />
         <p className="font-display text-lg font-bold tracking-tight">Reviews</p>
