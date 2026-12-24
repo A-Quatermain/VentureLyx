@@ -29,7 +29,7 @@ import { CrawlButton } from '@/components/CrawlButton';
 import { AIStreamPanel } from '@/components/AIStreamPanel';
 import { SitePicker } from '@/components/SitePicker';
 import { SiteDrawer } from '@/components/SiteDrawer';
-import { ISSUE_GUIDANCE, FALLBACK_GUIDANCE, WHO_LABEL, AI_DRAFTABLE_CODES, type WhoCanDo } from '@/lib/seoGuidance';
+import { ISSUE_GUIDANCE, FALLBACK_GUIDANCE, WHO_LABEL, AI_DRAFTABLE_CODES, SCHEMA_DRAFT_CODES, type WhoCanDo } from '@/lib/seoGuidance';
 
 const TABS = ['Get Found', 'Scanner', 'Keywords', 'Coverage', 'Competitors', 'AI Page Builder', 'History'] as const;
 type Tab = (typeof TABS)[number];
@@ -819,8 +819,14 @@ function IssueRow({
   siteId: string;
   onFixIssue: (code: string, url?: string) => void;
 }) {
+  const role = useRole();
+  const canApply = atLeast(role, 'staff'); // matches POST /seo/content-pages's own role requirement
   const [open, setOpen] = useState(false);
   const [drafting, setDrafting] = useState(false);
+  const [draftText, setDraftText] = useState('');
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [applied, setApplied] = useState(false);
   const guidance = ISSUE_GUIDANCE[issue.code] ?? FALLBACK_GUIDANCE;
   // AI genuinely drafts something real for these (title/meta/schema,
   // grounded in that page's own crawled data) — everything else auto_fixable
@@ -831,6 +837,59 @@ function IssueRow({
   // jumps to the AI Page Builder via onFixIssue.
   const canAiDraft = AI_DRAFTABLE_CODES.has(issue.code);
   const targetUrl = issue.examples[0];
+
+  function onDraftTextChange(text: string) {
+    setDraftText(text);
+    if (!text) { setApplied(false); setApplyError(null); } // a fresh draft run cleared it
+  }
+
+  // Parses exactly what buildSeoTitleMetaPrompt / buildSeoSchemaPrompt
+  // (api/src/routes/ai.ts) are instructed to output — "Title: ..." /
+  // "Meta description: ..." lines, or one fenced ```json JSON-LD block.
+  // Null means the model didn't follow the format; surfaced as an error
+  // rather than saving something wrong.
+  function parseDraft(): { title?: string | null; meta_description?: string | null; schema_jsonld?: Record<string, unknown> | null } | null {
+    if (SCHEMA_DRAFT_CODES.has(issue.code)) {
+      const fenced = draftText.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      const raw = (fenced?.[1] ?? draftText).trim();
+      try {
+        const parsed = JSON.parse(raw);
+        return typeof parsed === 'object' && parsed !== null ? { schema_jsonld: parsed } : null;
+      } catch {
+        return null;
+      }
+    }
+    const titleMatch = draftText.match(/^Title:\s*(.+)$/m);
+    const metaMatch = draftText.match(/^Meta description:\s*(.+)$/m);
+    if (!titleMatch && !metaMatch) return null;
+    return { title: titleMatch?.[1]?.trim() || null, meta_description: metaMatch?.[1]?.trim() || null };
+  }
+
+  async function onApply() {
+    const parsed = parseDraft();
+    if (!parsed) { setApplyError("Could not read that draft's format — try drafting again."); return; }
+    setApplying(true);
+    setApplyError(null);
+    try {
+      await apiFetch('/seo/content-pages', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'seo_fix',
+          url: targetUrl,
+          title: parsed.title ?? null,
+          meta_description: parsed.meta_description ?? null,
+          schema_jsonld: parsed.schema_jsonld ?? null,
+          generated_by: `ai:seo_issue_fix:${issue.code}`,
+        }),
+      });
+      await mutate(CONTENT_PAGES_KEY);
+      setApplied(true);
+    } catch (err) {
+      setApplyError(err instanceof ApiError ? err.message : 'Could not save this draft.');
+    } finally {
+      setApplying(false);
+    }
+  }
 
   return (
     <li className="p-4">
@@ -881,10 +940,25 @@ function IssueRow({
             title={`Draft for ${targetUrl}`}
             triggerLabel="Draft this"
             autoStart
+            onTextChange={onDraftTextChange}
           />
           <p className="mt-1 text-xs text-muted-foreground/70">
-            Copy this into the page{issue.pages > 1 ? ` (shown for ${targetUrl} — the other ${issue.pages - 1} affected page(s) need their own draft)` : ''}.
+            Copy this into the page{issue.pages > 1 ? ` (shown for ${targetUrl} — the other ${issue.pages - 1} affected page(s) need their own draft)` : ''}
+            {canApply ? ', or save it below so it isn’t lost.' : '.'}
           </p>
+          {canApply && draftText.trim() && (
+            <div className="mt-2 flex items-center gap-3">
+              <Button variant="ghost" onClick={onApply} disabled={applying || applied}>
+                {applying ? 'Saving…' : applied ? 'Saved' : 'Save this draft'}
+              </Button>
+              {applied && (
+                <span className="text-sm text-success">
+                  Saved to Drafted pages — still needs to be put onto the live page yourself.
+                </span>
+              )}
+              {applyError && <span className="text-sm text-destructive">{applyError}</span>}
+            </div>
+          )}
         </div>
       )}
 
@@ -1478,7 +1552,7 @@ function AIPageBuilderTab({
             {pages.map((p) => (
               <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{p.title || `Untitled ${p.kind.replace('_', ' ')}`}</p>
+                  <p className="truncate text-sm font-medium">{p.title || p.url || `Untitled ${p.kind.replace('_', ' ')}`}</p>
                   <p className="text-xs text-muted-foreground">
                     {p.kind.replace('_', ' ')} · {new Date(p.created_at).toLocaleDateString()}
                   </p>

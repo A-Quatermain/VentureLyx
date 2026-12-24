@@ -228,6 +228,14 @@ export const AI_DRAFTABLE_CODES = new Set([
   'no_schema', 'missing_local_business_schema', 'incomplete_local_business_schema', 'missing_faq_schema',
 ]);
 
+// The subset of AI_DRAFTABLE_CODES whose draft is a JSON-LD code block
+// (api/src/routes/ai.ts's buildSeoSchemaPrompt) rather than "Title: ..." /
+// "Meta description: ..." lines (buildSeoTitleMetaPrompt) — which prompt
+// built the draft decides how to parse it back out for the Apply button.
+export const SCHEMA_DRAFT_CODES = new Set([
+  'no_schema', 'missing_local_business_schema', 'incomplete_local_business_schema', 'missing_faq_schema',
+]);
+
 export const FALLBACK_GUIDANCE: IssueGuidance = {
   customerImpact: 'This affects how search engines and visitors experience this page.',
   whyItMatters: 'Fixing it is a straightforward way to keep the site in good technical health.',

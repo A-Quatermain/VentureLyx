@@ -485,6 +485,7 @@ export interface ContentPage {
   meta_description: string | null;
   h1: string | null;
   body?: string | null;
+  schema_jsonld?: Record<string, unknown> | null;
   status: ContentPageStatus;
   generated_by: string | null;
   published_at: string | null;

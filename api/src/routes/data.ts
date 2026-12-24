@@ -1191,6 +1191,10 @@ export default async function dataRoutes(app: FastifyInstance) {
     meta_description: z.string().nullable().optional(),
     h1: z.string().nullable().optional(),
     body: z.string().nullable().optional(),
+    // The AI issue-fix draft for a no_schema/missing_faq_schema/etc. page
+    // (routes/ai.ts's buildSeoSchemaPrompt) is JSON-LD, not body text —
+    // schema_jsonld is where that lands instead of being discarded.
+    schema_jsonld: z.record(z.unknown()).nullable().optional(),
     generated_by: z.string().nullable().optional(),
   });
 
@@ -1198,7 +1202,7 @@ export default async function dataRoutes(app: FastifyInstance) {
     req.requireRole('viewer');
     return req.db((q) =>
       q.rows(
-        `SELECT id, kind, url, slug, title, meta_description, h1, status,
+        `SELECT id, kind, url, slug, title, meta_description, h1, schema_jsonld, status,
                 generated_by, published_at, created_at, updated_at
            FROM content_pages
           ORDER BY created_at DESC
@@ -1213,13 +1217,14 @@ export default async function dataRoutes(app: FastifyInstance) {
     return req.db((q) =>
       q.one(
         `INSERT INTO content_pages
-           (org_id, kind, url, slug, title, meta_description, h1, body, generated_by, status)
-         VALUES (app.current_org(), $1,$2,$3,$4,$5,$6,$7,$8,'draft')
-         RETURNING id, kind, url, slug, title, meta_description, h1, body, status,
+           (org_id, kind, url, slug, title, meta_description, h1, body, schema_jsonld, generated_by, status)
+         VALUES (app.current_org(), $1,$2,$3,$4,$5,$6,$7,$8,$9,'draft')
+         RETURNING id, kind, url, slug, title, meta_description, h1, body, schema_jsonld, status,
                    generated_by, published_at, created_at, updated_at`,
         [
           body.kind, body.url ?? null, body.slug ?? null, body.title ?? null,
           body.meta_description ?? null, body.h1 ?? null, body.body ?? null,
+          body.schema_jsonld ? JSON.stringify(body.schema_jsonld) : null,
           body.generated_by ?? null,
         ],
       ),
