@@ -9,40 +9,25 @@
  * runs before contextPlugin's session/org resolution is relevant and
  * never touches req.ctx/req.db() — org identity comes entirely from
  * which key authenticated the request, resolved via withPlatform (the
- * key's own org is unknown until the hash lookup succeeds) and then
- * threaded through withTenant for everything after.
+ * key's own org is unknown until the hash lookup succeeds).
  *
- * Dedup: UNIQUE(org_id, reference) on operate_intake_log is the actual
- * guarantee — checked here first so a retry never even calls
- * findOrCreateParty twice, but the real "can't happen twice" promise
- * lives in the constraint, not in this check-then-act order (a genuinely
- * concurrent retry would still land on the same party, since
- * findOrCreateParty's own email-dedup savepoint handles that race
- * independently — see growPromote.ts. The only edge this doesn't fully
- * close is two truly simultaneous first-time submissions of the same
- * reference each creating their own deal before either reaches the
- * operate_intake_log insert; both would resolve to the same party via
- * email, so the practical impact is a possible duplicate deal, not a
- * duplicate lead — accepted rather than adding a second locking layer
- * for a race this narrow).
+ * The actual lead-creation logic lives in lib/leadIntake.ts's
+ * recordLeadSubmission() — shared with routes/publicForms.ts's hosted
+ * forms (Part 1 of the 2026-12-24 brief), since both are "a website
+ * submission becomes a lead" with the exact same downstream behavior
+ * (dedup, alert, Meta CAPI event, auto-reply). This file's own job is
+ * just the bearer-key auth, its own rate limit, and the module check.
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { createHash, randomUUID } from 'node:crypto';
-import { withPlatform, withTenant, type Querier } from '../lib/db.js';
-import { findOrCreateParty, getOrCreateDefaultPipeline } from '../lib/growPromote.js';
-import { logTimeline } from '../lib/timeline.js';
+import { createHash } from 'node:crypto';
+import { withPlatform } from '../lib/db.js';
+import { recordLeadSubmission, touchIntakeKeyUsage } from '../lib/leadIntake.js';
 import { HttpError } from '../plugins/context.js';
 import { checkRateLimit } from '../lib/redis.js';
 import { isModuleEnabled } from '../lib/moduleAccess.js';
-import { sendInstantLeadAlert } from '../lib/leadAlert.js';
-import { maybeSendAutoReply } from '../lib/leadAutoReply.js';
-import { resolveBudget } from '../lib/budgetParser.js';
-import { sendOrgMetaEvent } from '../lib/metaCapi.js';
 
 export const hashIntakeKey = (key: string) => createHash('sha256').update(key).digest('hex');
-
-const RESERVED_DETAIL_KEYS = new Set(['name', 'email', 'phone', 'reference', 'stage', 'company', 'budget', 'timeline']);
 
 const intakeInput = z.object({
   name: z.string().trim().min(1).max(200),
@@ -125,117 +110,15 @@ export default async function operateIntakeRoutes(app: FastifyInstance) {
       throw new HttpError(403, 'The operate module is turned off for this business.', 'module_disabled');
     }
 
+    await withPlatform((q) => touchIntakeKeyUsage(q, keyRow.id));
+
     const highValueThreshold = org?.settings?.high_value_budget_threshold as number | undefined;
-    const budget = resolveBudget(body.budget, body.details);
-    // "high-value if the range's lower bound >= the threshold" — the
-    // spec's own ITLocalBiz example ($10k threshold, $3k-$50k ranges).
-    const isHighValue = budget != null && highValueThreshold != null && budget.min >= highValueThreshold;
-    const eventId = body.eventId ?? randomUUID();
-
-    const result = await withTenant({ orgId, userId: null, isStaff: false }, async (q) => {
-      await q.exec(`UPDATE operate_intake_keys SET last_used_at = now() WHERE id = $1`, [keyRow.id]);
-
-      const existing = await q.one<{ party_id: string; deal_id: string | null }>(
-        `SELECT party_id, deal_id FROM operate_intake_log WHERE org_id = $1 AND reference = $2`,
-        [orgId, body.reference],
-      );
-      if (existing) {
-        return { partyId: existing.party_id, dealId: existing.deal_id, created: false };
-      }
-
-      const party = await findOrCreateParty(q, body.email, body.name);
-
-      if (body.phone) {
-        await q.exec(
-          `INSERT INTO party_contacts (org_id, party_id, channel, value, is_primary)
-           VALUES (app.current_org(), $1, 'phone', $2, false)
-           ON CONFLICT (org_id, party_id, channel, value) DO NOTHING`,
-          [party.id, body.phone],
-        );
-      }
-
-      // Explicit top-level fields always win: strip anything in `details`
-      // that collides with a first-class field name before merging, so a
-      // stray details.email can never contradict the real party_contacts
-      // row created above. Merged (not overwritten) onto any existing
-      // custom data — an intake hit on an already-known party must not
-      // erase whatever's already there.
-      const cleanDetails = { ...(body.details ?? {}) };
-      for (const key of RESERVED_DETAIL_KEYS) delete cleanDetails[key];
-      if (body.timeline) cleanDetails.timeline = body.timeline;
-
-      await q.exec(
-        `UPDATE parties SET
-            custom = custom || $2::jsonb, is_lead = true, last_activity_at = now(),
-            company_name = COALESCE($3, company_name),
-            budget_min = COALESCE($4, budget_min),
-            budget_max = COALESCE($5, budget_max),
-            is_high_value = CASE WHEN $4::numeric IS NOT NULL THEN $6 ELSE is_high_value END
-          WHERE id = $1`,
-        [party.id, JSON.stringify(cleanDetails), body.company ?? null, budget?.min ?? null, budget?.max ?? null, isHighValue],
-      );
-
-      const pipeline = await getOrCreateDefaultPipeline(q);
-      const stageKeys = new Set(pipeline.stages.map((s) => s.key));
-      if (body.stage && !stageKeys.has(body.stage)) {
-        throw new HttpError(400, `Unknown stage "${body.stage}" for this org's pipeline`, 'unknown_stage');
-      }
-      const stage = body.stage ?? pipeline.stages[0]?.key ?? 'new';
-
-      const deal = await q.one<{ id: string }>(
-        `INSERT INTO deals (org_id, pipeline_id, party_id, title, stage, status)
-         VALUES (app.current_org(), $1, $2, $3, $4, 'open')
-         RETURNING id`,
-        [pipeline.id, party.id, `${body.name} — website intake`, stage],
-      );
-
-      await logTimeline(q, {
-        orgId, partyId: party.id, eventType: 'intake.received', module: 'operate',
-        title: `New lead via website intake (ref ${body.reference})`,
-        actorType: 'system', entityType: 'deal', entityId: deal!.id,
-        payload: { reference: body.reference, stage },
-      });
-
-      try {
-        await q.exec(
-          `INSERT INTO operate_intake_log (org_id, reference, party_id, deal_id)
-           VALUES ($1, $2, $3, $4) ON CONFLICT (org_id, reference) DO NOTHING`,
-          [orgId, body.reference, party.id, deal!.id],
-        );
-      } catch {
-        // Belt-and-suspenders only — the SELECT above already covers the
-        // normal retry path; this catch just keeps a true race from
-        // surfacing as a 500 to a lead's own website.
-      }
-
-      return { partyId: party.id, dealId: deal!.id, created: true };
-    });
-
-    // Alert + auto-reply only on a genuinely new inbound lead, run after
-    // the transaction above has committed — not from inside it, so a mail
-    // send never blocks on (or gets rolled back with) the insert it's
-    // reacting to. Deliberately best-effort: a transient SMTP failure here
-    // must not turn an already-recorded lead into a 500 for the lead's
-    // own website.
-    if (result.created) {
-      await withTenant({ orgId, userId: null, isStaff: false }, async (q) => {
-        await sendInstantLeadAlert(q, orgId, {
-          partyId: result.partyId, name: body.name, source: 'Website intake',
-          message: body.details ? JSON.stringify(body.details) : null, isHighValue,
-        }).catch((err) => req.log.error({ err }, 'instant lead alert failed'));
-
-        // Only for leads from website forms/Growth Scan, never imported
-        // lists — this route is exactly that boundary, so no extra check
-        // needed here beyond "a genuinely new lead."
-        await sendOrgMetaEvent(q, orgId, {
-          eventName: 'Lead', eventId, email: body.email, phone: body.phone,
-        }, { partyId: result.partyId }).catch((err) => req.log.error({ err }, 'meta capi lead send failed'));
-
-        await maybeSendAutoReply(q, orgId, {
-          partyId: result.partyId, email: body.email, isSpam: !!body.honeypot,
-        }).catch((err) => req.log.error({ err }, 'lead auto-reply failed'));
-      });
-    }
+    const result = await recordLeadSubmission(orgId, highValueThreshold, {
+      name: body.name, email: body.email, phone: body.phone, reference: body.reference,
+      stage: body.stage, company: body.company, budget: body.budget, timeline: body.timeline,
+      eventId: body.eventId, details: body.details, honeypot: body.honeypot,
+      source: 'Website intake',
+    }, (err, context) => req.log.error({ err }, context));
 
     reply.status(result.created ? 201 : 200);
     return { ok: true, party_id: result.partyId, deal_id: result.dealId };

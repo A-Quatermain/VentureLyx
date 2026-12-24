@@ -189,6 +189,31 @@ export interface AppointmentType {
   active: boolean;
 }
 
+export interface LeadFormField {
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'select';
+  required: boolean;
+  options?: string[];
+}
+
+export interface LeadForm {
+  id: string;
+  slug: string;
+  name: string;
+  fields: LeadFormField[];
+  success_message: string;
+  redirect_url: string | null;
+  turnstile_enabled: boolean;
+  status: 'active' | 'disabled';
+  created_at: string;
+  updated_at: string;
+  submission_count?: number;
+  hosted_url: string;
+  iframe: string;
+  script: string;
+}
+
 export interface Appointment {
   id: string;
   title: string;
