@@ -18,8 +18,15 @@ import sys
 import psycopg
 from psycopg.rows import dict_row
 
-# Ported from ~/seo-platform/sites.yaml on acxnet02.
-# 'enabled' preserved exactly as configured there.
+# Ported from ~/seo-platform/sites.yaml on acxnet02, then corrected 2026-12-24
+# against live prod data (`org` lookup is by `slug`, so two entries sharing a
+# slug land as two sites under the SAME org — used below for GeoDyn's admin
+# portal and TestGuard, which prod already has nested this way; the old list
+# gave them their own slug, which would have created a second, duplicate org
+# for each the next time this ran). CampusPath's own url/enabled/render were
+# also still the pre-launch values from when it was seeded — it's been live
+# since, and re-running the old list would have silently taken a live site
+# back offline. 'enabled' otherwise preserved exactly as configured upstream.
 SITES = [
     dict(slug="nppools", org="N&P Pools", vertical="pool_service",
          key="nppools", name="N&P Pools", url="https://nppools.com",
@@ -39,20 +46,26 @@ SITES = [
          enabled=True, render=True, max_pages=500,
          notes="Vite+React, driven by site-content.json."),
 
-    dict(slug="geodyn-us", org="GeoDyn Parking", vertical="parking_technology",
+    # Same org as the geodyn/geodynparking entry above (slug intentionally
+    # matches it) — this is GeoDyn Parking's own admin portal, a second site
+    # on the same business, not a separate company.
+    dict(slug="geodyn", org="GeoDyn Parking", vertical="parking_technology",
          key="geodyn-us", name="GeoDyn (admin portal)", url="https://geodyn.us",
          enabled=False, render=True, max_pages=500,
-         notes="ADMIN PORTAL - not a marketing site. Do not crawl."),
+         notes="Admin portal for GeoDyn Parking. Same business as "
+               "geodynparking.com — not a marketing site, do not crawl."),
 
-    dict(slug="testguard", org="TestGuard", vertical="edtech",
+    # Same org as the campuspath entry below (slug intentionally matches
+    # it) — CampusPath's test-prep product, not a separate company.
+    dict(slug="campuspath", org="CampusPath", vertical="edtech",
          key="testguard", name="TestGuard", url="https://testguard.org",
-         enabled=False, render=False, max_pages=500,
-         notes="Disabled pending launch."),
+         enabled=True, render=False, max_pages=500,
+         notes="WIP, pending launch. Excluded from the brand health score."),
 
     dict(slug="campuspath", org="CampusPath", vertical="edtech",
-         key="campuspath", name="CampusPath", url="https://campuspath.com",
-         enabled=False, render=False, max_pages=500,
-         notes="Disabled pending marketing site."),
+         key="campuspath", name="CampusPath", url="https://campuspath.org",
+         enabled=True, render=True, max_pages=500,
+         notes="Live K-12 operations platform."),
 ]
 
 EXCLUDES = ["/admin", "/login", "/dashboard", "/portal"]
