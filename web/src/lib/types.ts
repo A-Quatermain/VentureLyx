@@ -8,6 +8,21 @@ export interface Organization {
   siteCount: number;
 }
 
+// GET /agency/overview — one row per org the caller belongs to. A null
+// count means that org doesn't have the module on (not tracked), distinct
+// from a real 0 (tracked, nothing pending).
+export interface AgencyOverviewRow {
+  id: string;
+  name: string;
+  slug: string;
+  role: string;
+  health: number | null;
+  siteCount: number;
+  pendingApprovals: number | null;
+  newLeads: number | null;
+  reviewsAwaitingReply: number | null;
+}
+
 // ---- Settings ----------------------------------------------------------
 export interface OrgProfile {
   id: string;

@@ -46,6 +46,7 @@ const NAV_BOTTOM = [
 // isn't a prefix of anything else here, so a simple find() is enough.
 const HELP_ROUTE_MAP: Array<{ prefix: string; slug: string }> = [
   { prefix: '/home', slug: 'modules/command-center' },
+  { prefix: '/agency', slug: 'modules/agency' },
   { prefix: '/build', slug: 'modules/build' },
   { prefix: '/operate', slug: 'modules/operate' },
   { prefix: '/scaleseo', slug: 'modules/scaleseo' },
@@ -97,7 +98,13 @@ function NavLink({
   );
 }
 
-function SidebarNav({ pathname, orgModules }: { pathname: string; orgModules: Record<string, boolean> }) {
+function SidebarNav({
+  pathname, orgModules, showAgency,
+}: {
+  pathname: string;
+  orgModules: Record<string, boolean>;
+  showAgency: boolean;
+}) {
   // Missing key defaults to DISABLED now — only an explicit true unlocks
   // it. Same rule as api/src/lib/moduleAccess.ts's moduleGate and every
   // module layout.tsx, kept in sync by hand (no shared import path
@@ -120,6 +127,9 @@ function SidebarNav({ pathname, orgModules }: { pathname: string; orgModules: Re
           {NAV_TOP.map((item) => (
             <NavLink key={item.href} {...item} active={pathname === item.href} />
           ))}
+          {showAgency && (
+            <NavLink href="/agency" label="Portfolio" icon={Buildings} active={pathname === '/agency'} />
+          )}
         </div>
         <p className="mb-1 mt-5 px-6 text-xs font-medium uppercase tracking-wide text-muted-foreground">Modules</p>
         <div className="space-y-1">
@@ -229,7 +239,7 @@ export function AppShell({
           so below `dt` this collapses behind the hamburger drawer instead
           of disappearing outright. */}
       <aside className="fixed z-20 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-surface dt:flex">
-        <SidebarNav pathname={pathname} orgModules={orgModules} />
+        <SidebarNav pathname={pathname} orgModules={orgModules} showAgency={organizations.length > 1} />
       </aside>
 
       {/* Mobile drawer */}
@@ -237,7 +247,7 @@ export function AppShell({
         <div className="fixed inset-0 z-30 dt:hidden">
           <div className="absolute inset-0 bg-foreground/40" onClick={() => setDrawerOpen(false)} />
           <aside className="relative flex h-full w-64 flex-col bg-surface shadow-xl">
-            <SidebarNav pathname={pathname} orgModules={orgModules} />
+            <SidebarNav pathname={pathname} orgModules={orgModules} showAgency={organizations.length > 1} />
           </aside>
         </div>
       )}
