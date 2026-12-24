@@ -69,10 +69,18 @@ queries carry no `org_id` filter and must not add one.
   (`BACKUP_SYNC_ENDPOINT/ACCESS_KEY/SECRET_KEY/BUCKET` in `infra/.env.example`,
   no code change needed), just needs a real destination picked. Deferred at
   the user's request; nothing else to do until then.
-- Rank tracking: tables exist, no data source yet — confirmed still true
-  2026-12-24 (schema and UI are ready, `seo_rankings` has zero writers
-  anywhere). Needs a paid SERP-check API (DataForSEO/SerpApi/ValueSerp/etc.)
-  picked before building the worker that'd feed it.
+- Rank tracking: vendor picked 2026-12-24 — DataForSEO (pay-as-you-go,
+  cheapest per-check rate at this feature's near-zero current volume,
+  strongest location targeting; see `api/src/lib/rankCheck.ts`'s own header
+  for the comparison). The worker (`scripts/checkRankings.ts`) is built and
+  dormant until `DATAFORSEO_LOGIN`/`DATAFORSEO_PASSWORD` are set — needs a
+  real DataForSEO account + $50 prepaid balance (a human has to create and
+  pay for that, not something to do on someone's behalf from here) before
+  it does anything. Two things in `rankCheck.ts` are flagged UNVERIFIED
+  until a real account exists to test against: whether the API's domain
+  field includes a "www." prefix, and the exact `location_name` string
+  format for a US city — both handled defensively in code rather than
+  guessed, see that file's own comment.
 - Google Search Console / GA4 import (awaits OAuth in the credential vault) —
   GSC import is done (`routes/integrations.ts`); GA4 is still just a code
   comment ("GA4 and GBP later"), confirmed 2026-12-24.

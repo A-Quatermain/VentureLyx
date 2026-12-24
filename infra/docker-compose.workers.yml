@@ -136,6 +136,12 @@ services:
       BACKUP_SYNC_ACCESS_KEY: ${BACKUP_SYNC_ACCESS_KEY:-}
       BACKUP_SYNC_SECRET_KEY: ${BACKUP_SYNC_SECRET_KEY:-}
       BACKUP_SYNC_BUCKET: ${BACKUP_SYNC_BUCKET:-}
+      # lib/rankCheck.ts, via scripts/checkRankings.ts — same one-off
+      # pattern as the two above, not part of the always-on loop. Unset
+      # means that script exits immediately doing nothing (see its own
+      # header), not a crash.
+      DATAFORSEO_LOGIN: ${DATAFORSEO_LOGIN:-}
+      DATAFORSEO_PASSWORD: ${DATAFORSEO_PASSWORD:-}
     volumes:
       # Read-only — api/src/scripts/checkDiskUsage.ts measures backup
       # storage usage; nothing in this container ever writes here
