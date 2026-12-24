@@ -76,5 +76,9 @@ queries carry no `org_id` filter and must not add one.
 - AI Team runtime: one agent loop, one tool registry, six configured personas
 - `seed_sites.py` still holds the old six-org list and would recreate the org
   splits if re-run
-- `migrate.sh` should skip-and-warn on a checksum mismatch rather than aborting
-  the whole run; its duration column reports nonsense values
+- ~~`migrate.sh` should skip-and-warn on a checksum mismatch rather than
+  aborting the whole run~~ — fixed 2026-12-24: a drifted already-applied file
+  is now skipped with a warning (and a non-zero exit at the end) rather than
+  aborting the whole run. The duration-column bug this line also mentioned was
+  already fixed separately (`%s%N` + explicit division, see the script's own
+  comment) — turned out stale too.

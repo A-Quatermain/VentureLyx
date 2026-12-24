@@ -17,7 +17,12 @@
 #
 # Migrations are applied in filename order, once, inside a transaction, and
 # recorded with a checksum. A previously-applied file whose contents changed
-# aborts the run rather than silently drifting.
+# is skipped (never re-applied) with a loud warning, rather than either
+# silently drifting or aborting the whole run — the drift is almost always
+# in one old file (a comment fixed, whitespace reformatted) that has nothing
+# to do with whatever new, unrelated migrations are actually pending; those
+# must still go in. The run still exits non-zero (2) when a drift was found,
+# so CI/automation notices even though the apply itself succeeded.
 # =============================================================================
 set -euo pipefail
 
@@ -155,6 +160,7 @@ fi
 echo
 
 applied=0
+drifted=""
 for f in "$MIGDIR"/*.sql; do
   b="$(basename "$f")"
   sum="$(sha256sum "$f" | cut -d' ' -f1)"
@@ -162,11 +168,12 @@ for f in "$MIGDIR"/*.sql; do
 
   if [ -n "$prev" ]; then
     if [ "$prev" != "$sum" ]; then
-      echo "FATAL: $b was already applied but its contents changed."
-      echo "       Applied migrations are immutable. Write a new migration instead."
-      exit 1
+      echo "  WARN   $b was already applied but its contents changed since — skipping it (NOT re-applied)."
+      echo "         Applied migrations are immutable; write a new migration instead of editing an old one."
+      drifted="$drifted $b"
+    else
+      echo "  skip   $b"
     fi
-    echo "  skip   $b"
     continue
   fi
 
@@ -204,4 +211,10 @@ if [ -n "${LEADSOURCE_WORKER_DB_PASSWORD:-}" ]; then
 fi
 
 echo
+if [ -n "$drifted" ]; then
+  n_drifted=$(wc -w <<<"$drifted")
+  echo "⚠ $n_drifted already-applied migration(s) have drifted from what's recorded:$drifted"
+  echo "  Skipped, not re-applied — investigate before trusting this environment's migration history."
+fi
 echo "$applied migration(s) applied. Run './scripts/migrate.sh --target $TARGET --verify' next."
+[ -z "$drifted" ] || exit 2
