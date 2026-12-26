@@ -17,6 +17,7 @@
  * speed-to-lead alert fires" is this file living up to the brief's own
  * wording, not a new alerting mechanism.
  */
+import { LIVE_ORG_STATUSES } from '../lib/orgStatus.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withPlatform, withTenant } from '../lib/db.js';
@@ -36,7 +37,7 @@ async function resolveBookableOrg(slug: string) {
     settings: Record<string, unknown> | null;
   }>(
     `SELECT id, name, timezone, modules, settings FROM organizations
-      WHERE slug = $1 AND deleted_at IS NULL AND status = 'active'`,
+      WHERE slug = $1 AND deleted_at IS NULL AND status IN ${LIVE_ORG_STATUSES}`,
     [slug],
   ));
   if (!org || !isModuleEnabled(org.modules, 'operate', false)) return null;

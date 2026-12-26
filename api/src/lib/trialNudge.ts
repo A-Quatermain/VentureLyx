@@ -15,6 +15,7 @@
  * of day numbers already sent), mirroring the setup checklist's own
  * settings-flag convention — no new table for three booleans per org.
  */
+import { LIVE_ORG_STATUSES } from './orgStatus.js';
 import type { Querier } from './db.js';
 import { orgOwnerEmails } from './leadAlert.js';
 import { sendEmail } from './email.js';
@@ -29,6 +30,16 @@ export interface TrialOrgRow {
   name: string;
   trial_started_at: string | Date;
   settings: Record<string, unknown> | null;
+}
+
+/** Cross-tenant by nature — call with withPlatform. */
+export function listTrialingOrgs(q: Querier): Promise<TrialOrgRow[]> {
+  return q.rows<TrialOrgRow>(
+    `SELECT o.id, o.name, bs.created_at AS trial_started_at, o.settings
+       FROM organizations o
+       JOIN billing_subscriptions bs ON bs.org_id = o.id
+      WHERE bs.status = 'trialing' AND o.status IN ${LIVE_ORG_STATUSES} AND o.deleted_at IS NULL`,
+  );
 }
 
 /** Pure(ish) day-selection, split out so it's testable without a live
@@ -66,7 +77,11 @@ export async function sendTrialNudgeIfDue(q: Querier, org: TrialOrgRow, now: Dat
     );
   }
 
-  const merged = { ...(org.settings ?? {}), trial_nudges_sent: [...sentDays, day] };
-  await q.exec(`UPDATE organizations SET settings = $1 WHERE id = $2`, [JSON.stringify(merged), org.id]);
+  // Merge just this key in SQL: org.settings was read before the emails
+  // went out, and writing it back whole could undo a change saved since.
+  await q.exec(
+    `UPDATE organizations SET settings = COALESCE(settings, '{}'::jsonb) || $1::jsonb WHERE id = $2`,
+    [JSON.stringify({ trial_nudges_sent: [...sentDays, day] }), org.id],
+  );
   return day;
 }

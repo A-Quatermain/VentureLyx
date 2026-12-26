@@ -210,4 +210,6 @@ async function main() {
   if (failed > 0) process.exit(1);
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+// Explicit exit: importing the route opens a Redis connection that would
+// otherwise keep the process alive forever.
+main().then(() => process.exit(0), (err) => { console.error(err); process.exit(1); });

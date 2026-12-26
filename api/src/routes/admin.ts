@@ -89,6 +89,8 @@ export default async function adminRoutes(app: FastifyInstance) {
     purge_deleted_orgs: 26, // fires daily; +2h buffer past the usual 24
     postgres_backup: 26, // fires daily; +2h buffer past the usual 24
     backup_restore_test: 170, // fires weekly; +2h buffer past the usual 168
+    leadsource_ingest: 26, // written by the worker when an ingest actually runs
+    trial_nudges: 26, // fires daily; +2h buffer past the usual 24
   };
 
   app.get('/admin/cron-health', async (req, reply) => {

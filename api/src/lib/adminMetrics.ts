@@ -15,6 +15,7 @@
  * current-status row billing_subscriptions already keeps — see each
  * query's own comment for exactly what it can and can't tell apart.
  */
+import { LIVE_ORG_STATUSES } from './orgStatus.js';
 import type { Querier } from './db.js';
 import { resolvePrice } from './stripe.js';
 import { MODULE_KEYS } from './moduleKeys.js';
@@ -72,7 +73,7 @@ export async function computeFounderMetrics(q: Querier): Promise<AdminMetrics> {
        FROM billing_subscriptions`,
     ),
     q.one<{ n: string | number }>(
-      `SELECT count(*) AS n FROM organizations WHERE status = 'active' AND deleted_at IS NULL`,
+      `SELECT count(*) AS n FROM organizations WHERE status IN ${LIVE_ORG_STATUSES} AND deleted_at IS NULL`,
     ),
     q.rows<{ module: string; n: string | number }>(
       `SELECT m.module, count(*) AS n

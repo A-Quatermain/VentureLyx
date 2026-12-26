@@ -5,6 +5,7 @@
  * stay snake_case throughout, matching every other Operate response
  * (AppointmentType etc.) rather than auth's own camelCase convention.
  */
+import { LIVE_ORG_STATUSES } from './orgStatus.js';
 import { randomBytes } from 'node:crypto';
 import type { Querier } from './db.js';
 import { slugify } from './slug.js';
@@ -123,7 +124,7 @@ export async function resolvePublicForm(
        FROM lead_forms f
        JOIN organizations o ON o.id = f.org_id
       WHERE o.slug = $1 AND f.slug = $2 AND f.status = 'active'
-        AND o.deleted_at IS NULL AND o.status = 'active'`,
+        AND o.deleted_at IS NULL AND o.status IN ${LIVE_ORG_STATUSES}`,
     [orgSlug, formSlug],
   );
   if (!row) return null;
