@@ -79,9 +79,16 @@ const app = Fastify({
 });
 
 await app.register(helmet, { contentSecurityPolicy: false });
-await app.register(cors, {
+const appCors = {
   origin: (process.env.CORS_ORIGINS ?? 'https://app.venturelyx.com').split(','),
   credentials: true,
+};
+// The embeddable lead form (routes/publicForms.ts's form.js) runs on
+// customers' own websites, so its public endpoints accept any origin —
+// without credentials, so a session cookie is never usable from there.
+const publicFormCors = { origin: '*', credentials: false };
+await app.register(cors, {
+  delegator: (req, cb) => cb(null, req.url?.startsWith('/v1/public/forms/') ? publicFormCors : appCors),
 });
 await app.register(cookie, { secret: process.env.SESSION_SECRET! });
 // Own byte cap, separate from the global JSON bodyLimit above — a contact

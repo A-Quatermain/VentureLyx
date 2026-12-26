@@ -73,7 +73,7 @@ async function main() {
   check('a 1-character query returns no hits (too short to be useful)', searchArticles('a').length === 0);
 
   console.log('\n-- every module guide declares a real module gate key or null --');
-  const VALID_MODULE_KEYS = new Set(['operate', 'scaleseo', 'grow', 'leadsource', 'reviews', 'ai_team', null]);
+  const VALID_MODULE_KEYS = new Set(['operate', 'scaleseo', 'grow', 'leadsource', 'reviews', 'ai_team', 'build', null]);
   for (const a of articles.filter((a) => a.section === 'modules')) {
     check(`${a.slug} module key "${a.module}" is valid`, VALID_MODULE_KEYS.has(a.module));
   }

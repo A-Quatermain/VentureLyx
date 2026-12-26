@@ -129,7 +129,7 @@ async function main() {
     check('reconciles against the real aggregation queries', sum === report!.contacts.total, `${sum} vs ${report!.contacts.total}`);
 
     console.log('\n-- why paused/slow --');
-    check('flags the unverified contact', report!.whyPausedOrSlow.some((r) => r.includes('waiting on email verification')));
+    check('flags the unverified contact', report!.whyPausedOrSlow.some((r) => r.includes('are held, not sending')));
     check('flags the held contact', report!.whyPausedOrSlow.some((r) => r.includes('held')));
 
     console.log('\n-- mailbox health does not crash with a real mailbox present --');

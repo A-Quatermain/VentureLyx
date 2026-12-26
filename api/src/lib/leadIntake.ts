@@ -128,6 +128,9 @@ export async function recordLeadSubmission(
     await logTimeline(q, {
       orgId, partyId: party.id, eventType: 'intake.received', module: 'operate',
       title: `New lead via ${input.source} (ref ${input.reference})`,
+      // The visitor's own words — otherwise they'd exist only in the alert
+      // email, and be lost whenever that's off or fails to send.
+      body: input.alertMessage ?? null,
       actorType: 'system', entityType: 'deal', entityId: deal!.id,
       payload: { reference: input.reference, stage, formId: input.formId ?? null },
     });

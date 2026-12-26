@@ -121,6 +121,9 @@ export default async function publicFormsRoutes(app: FastifyInstance) {
   app.get('/embed/form.js', async (_req, reply) => {
     reply.header('content-type', 'application/javascript; charset=utf-8');
     reply.header('cache-control', 'public, max-age=300');
+    // helmet's same-origin default makes browsers refuse to load this
+    // script on the customer sites it exists for.
+    reply.header('cross-origin-resource-policy', 'cross-origin');
     reply.send(embedScript(PUBLIC_API_BASE_URL.replace(/\/$/, '')));
   });
 }

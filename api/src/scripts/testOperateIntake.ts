@@ -29,7 +29,8 @@ function check(name: string, ok: boolean, detail?: string) {
 
 async function createTestOrg(q: Querier, name: string): Promise<string> {
   const org = await q.one<{ id: string }>(
-    `INSERT INTO organizations (slug, name, status) VALUES ($1, $2, 'onboarding') RETURNING id`,
+    // Modules default to off, and the route rightly 403s without operate.
+    `INSERT INTO organizations (slug, name, status, modules) VALUES ($1, $2, 'onboarding', '{"operate": true}') RETURNING id`,
     [`test-${randomBytes(4).toString('hex')}`, name],
   );
   return org!.id;

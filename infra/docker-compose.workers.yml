@@ -132,6 +132,11 @@ services:
       # one-off against this image (docker compose run --rm grow-worker
       # node dist/scripts/...), not part of the always-on loop.
       PLATFORM_ALERT_EMAIL: ${PLATFORM_ALERT_EMAIL:-}
+      # scripts/buildDailyCycle.ts sends the "waiting for approval" push from
+      # this image, not the api container — same keys as docker-compose.app.yml.
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:support@venturelyx.com}
       # The MinIO fallback is spelled out here: passing an unset value as ""
       # defeated syncBackup.ts's own ?? fallback and failed every nightly sync.
       BACKUP_SYNC_ENDPOINT: ${BACKUP_SYNC_ENDPOINT:-http://minio:9000}
