@@ -12,11 +12,8 @@ change here to confirm that.
 
 fetch() returns None (not []) specifically to mean "nothing to report
 yet" (Sunbiz: that day's file hasn't posted) as distinct from "checked,
-zero new records" ([]) — ingest.py's early-exit for a missing Sunbiz
-file depends on that distinction and is deliberately kept Sunbiz-specific
-(both FL files come from the same provider/day) rather than generalized
-into a cross-source rule before a second real source exists to
-generalize against.
+zero new records" ([]). A fetch that fails raises — ingest.py isolates it
+to that one source and reports it.
 """
 from __future__ import annotations
 
@@ -207,12 +204,8 @@ class SocrataSource(LeadFilingSource):
     def fetch(self, since: date) -> list[dict] | None:
         url = f"https://{self._domain}/resource/{self._dataset_id}.json"
         params = {"$where": f"{self._date_field} >= '{since.isoformat()}'", "$limit": 50000}
-        try:
-            resp = httpx.get(url, params=params, timeout=30.0)
-            resp.raise_for_status()
-        except httpx.HTTPError as e:
-            log.warning("socrata fetch failed for %s: %s", self.key, e)
-            return None
+        resp = httpx.get(url, params=params, timeout=30.0)
+        resp.raise_for_status()
         records = resp.json()
         # A handful of these datasets carry more than one row per filing
         # (PA: one row per associated officer/incorporator, same

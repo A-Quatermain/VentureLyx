@@ -48,7 +48,13 @@ def _connect() -> paramiko.SFTPClient:
     client.load_host_keys(KNOWN_HOSTS_PATH)
     client.set_missing_host_key_policy(paramiko.RejectPolicy())
     client.connect(HOST, port=22, username=USER, password=PASSWORD, timeout=20, banner_timeout=20)
-    return client.open_sftp(), client
+    try:
+        return client.open_sftp(), client
+    except Exception:
+        # Login can succeed and SFTP still be refused; without this the
+        # session is left open on the state's server until it times out.
+        client.close()
+        raise
 
 
 def most_recent_workday(today: date) -> date:

@@ -42,7 +42,8 @@ set -a; . "$ENVFILE"; set +a
 cron_health() {
   local success="$1" detail="$2" error="${3:-}"
   local success_sql="false"; [ "$success" = "1" ] && success_sql="true"
-  docker exec -e PGPASSWORD="$APP_DB_PASSWORD" "$MAIN_CONTAINER" psql -U "$APP_DB_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q <<SQL
+  # -i: see backup-postgres.sh — without it this row is silently never written.
+  docker exec -i -e PGPASSWORD="$APP_DB_PASSWORD" "$MAIN_CONTAINER" psql -U "$APP_DB_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q <<SQL
 INSERT INTO cron_health (job_name, last_attempt_at, last_success_at, last_error, last_detail, updated_at)
 VALUES ('$JOB_NAME', now(), CASE WHEN $success_sql THEN now() ELSE NULL END, $([ -z "$error" ] && echo "NULL" || echo "'$(echo "$error" | sed "s/'/''/g" | head -c 4000)'"), '$(echo "$detail" | sed "s/'/''/g")', now())
 ON CONFLICT (job_name) DO UPDATE SET
@@ -54,8 +55,12 @@ SQL
 }
 
 sync_backup() {
+  # Same path inside and out, as the invoking user — see backup-postgres.sh.
+  # TMP_DIR is the only place a download is ever written.
   docker compose -f "$ROOT/infra/docker-compose.data.yml" -f "$ROOT/infra/docker-compose.workers.yml" \
-    --env-file "$ENVFILE" run --rm grow-worker node dist/scripts/syncBackup.js "$@"
+    --env-file "$ENVFILE" run --rm -T --user "$(id -u):$(id -g)" \
+    -v "$TMP_DIR:$TMP_DIR" \
+    grow-worker node dist/scripts/syncBackup.js "$@" </dev/null
 }
 
 fail() {
@@ -69,6 +74,7 @@ cleanup() {
   rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT
+trap 'fail "unexpected error on line $LINENO"' ERR
 
 mkdir -p "$TMP_DIR"
 chmod 700 "$TMP_DIR"
@@ -81,6 +87,7 @@ if [ -z "$LATEST" ]; then
   LATEST="$TMP_DIR/$LATEST_KEY"
   sync_backup download "$LATEST_KEY" "$LATEST" || fail "could not download $LATEST_KEY from the second location"
 fi
+[ -r "$LATEST" ] || fail "$(basename "$LATEST") is not readable by $(id -un)"
 echo "[$(date -u +%FT%TZ)] testing restore of $(basename "$LATEST")"
 
 DECRYPTED="$TMP_DIR/restore.dump"

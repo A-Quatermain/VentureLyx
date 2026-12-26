@@ -28,10 +28,11 @@ import {
   GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
 
-const ENDPOINT = process.env.BACKUP_SYNC_ENDPOINT ?? process.env.MINIO_ENDPOINT ?? 'http://minio:9000';
-const ACCESS_KEY = process.env.BACKUP_SYNC_ACCESS_KEY ?? process.env.MINIO_ACCESS_KEY ?? '';
-const SECRET_KEY = process.env.BACKUP_SYNC_SECRET_KEY ?? process.env.MINIO_SECRET_KEY ?? '';
-const BUCKET = process.env.BACKUP_SYNC_BUCKET ?? 'venturelyx-backups';
+// || not ??: docker compose passes an unset var through as an empty string.
+const ENDPOINT = process.env.BACKUP_SYNC_ENDPOINT || process.env.MINIO_ENDPOINT || 'http://minio:9000';
+const ACCESS_KEY = process.env.BACKUP_SYNC_ACCESS_KEY || process.env.MINIO_ACCESS_KEY || '';
+const SECRET_KEY = process.env.BACKUP_SYNC_SECRET_KEY || process.env.MINIO_SECRET_KEY || '';
+const BUCKET = process.env.BACKUP_SYNC_BUCKET || 'venturelyx-backups';
 
 function client(): S3Client {
   if (!ACCESS_KEY || !SECRET_KEY) {

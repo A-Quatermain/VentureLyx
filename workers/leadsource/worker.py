@@ -66,12 +66,33 @@ def run_job(conn, job: dict) -> None:
         log.info("quarterly backfill result: %s", json.dumps(result))
         return
 
-    raw_conn = db.connect_raw()
+    result, error = None, None
     try:
-        result = ingest.run_ingest(conn, raw_conn, target_date=parse_target_date(job["payload"]))
-        log.info("ingest result: %s", json.dumps(result))
+        raw_conn = db.connect_raw()
+        try:
+            result = ingest.run_ingest(conn, raw_conn, target_date=parse_target_date(job["payload"]))
+            log.info("ingest result: %s", json.dumps(result))
+        finally:
+            raw_conn.close()
+    except Exception as e:
+        result = getattr(e, "result", None)
+        error = str(e) or type(e).__name__
+        raise
     finally:
-        raw_conn.close()
+        report_ingest_health(conn, result, error)
+
+
+def report_ingest_health(conn, result: dict | None, error: str | None) -> None:
+    """Best-effort: a health write must never change the job's own outcome."""
+    detail = None
+    if result:
+        detail = f"{result['target_date']}: " + ", ".join(f"{k} {n}" for k, n in result["fetched"].items())
+        if result["no_file"]:
+            detail += f" (nothing posted: {', '.join(result['no_file'])})"
+    try:
+        db.record_cron_health(conn, "leadsource_ingest", error, detail)
+    except Exception as e:
+        log.error("could not record ingest health: %s", e)
 
 
 def main() -> int:

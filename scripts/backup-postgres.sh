@@ -38,7 +38,9 @@ cron_health() {
   # rather than only TS/Python ones.
   local success="$1" detail="$2" error="${3:-}"
   local success_sql="false"; [ "$success" = "1" ] && success_sql="true"
-  docker exec -e PGPASSWORD="$APP_DB_PASSWORD" "$CONTAINER" psql -U "$APP_DB_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q <<SQL
+  # -i is required: without it docker exec never forwards the heredoc, psql
+  # reads an empty script and exits 0, and the row is silently never written.
+  docker exec -i -e PGPASSWORD="$APP_DB_PASSWORD" "$CONTAINER" psql -U "$APP_DB_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q <<SQL
 INSERT INTO cron_health (job_name, last_attempt_at, last_success_at, last_error, last_detail, updated_at)
 VALUES ('$JOB_NAME', now(), CASE WHEN $success_sql THEN now() ELSE NULL END, $([ -z "$error" ] && echo "NULL" || echo "'$(echo "$error" | sed "s/'/''/g" | head -c 4000)'"), '$(echo "$detail" | sed "s/'/''/g")', now())
 ON CONFLICT (job_name) DO UPDATE SET
@@ -53,8 +55,13 @@ sync_backup() {
   # node dist/scripts/syncBackup.js, run in the grow-worker image — same
   # container/pattern api/src/scripts/checkDiskUsage.ts's own crontab
   # line already uses, so this needs no new image.
+  # BACKUP_DIR is mounted at the same path inside the container because the
+  # callers pass host paths, and it runs as the invoking user because the
+  # image's own user can't read these 0600/0640 files.
   docker compose -f "$ROOT/infra/docker-compose.data.yml" -f "$ROOT/infra/docker-compose.workers.yml" \
-    --env-file "$ENVFILE" run --rm grow-worker node dist/scripts/syncBackup.js "$@"
+    --env-file "$ENVFILE" run --rm -T --user "$(id -u):$(id -g)" \
+    -v "$BACKUP_DIR:$BACKUP_DIR:ro" \
+    grow-worker node dist/scripts/syncBackup.js "$@" </dev/null
 }
 
 fail() {
@@ -62,6 +69,10 @@ fail() {
   cron_health 0 "backup failed" "$1" || true
   exit 1
 }
+
+# Anything set -e would otherwise kill silently (pg_dump itself, sha256sum)
+# must reach cron_health too, not just the failures handled explicitly.
+trap 'fail "unexpected error on line $LINENO"' ERR
 
 if [ -z "${BACKUP_ENCRYPTION_KEY:-}" ] || [ "$BACKUP_ENCRYPTION_KEY" = "GENERATE_ME" ]; then
   fail "BACKUP_ENCRYPTION_KEY is not set in infra/.env — generate one with: openssl rand -hex 32"
@@ -109,7 +120,10 @@ openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000 -k "$BACKUP_ENCRYPTION_KEY" 
   || { docker exec "$CONTAINER" rm -f "/backups/$NAME"; fail "encryption failed"; }
 docker exec "$CONTAINER" rm -f "/backups/$NAME"
 sha256sum "$OUT" > "$OUT.sha256"
-chmod 600 "$OUT" "$OUT.sha256"
+# Cron runs this as root but the weekly restore test runs as the directory's
+# owner, so that group needs read. The contents are encrypted either way.
+chgrp --reference="$BACKUP_DIR" "$OUT" "$OUT.sha256"
+chmod 640 "$OUT" "$OUT.sha256"
 
 SIZE=$(du -h "$OUT" | cut -f1)
 echo "[$(date -u +%FT%TZ)] ok — $SIZE, encrypted and verified"

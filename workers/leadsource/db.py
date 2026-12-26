@@ -111,6 +111,22 @@ def finish_job(conn: psycopg.Connection, job_id: int, error: str | None = None) 
             )
 
 
+def record_cron_health(conn: psycopg.Connection, job_name: str, error: str | None, detail: str | None) -> None:
+    """Upserts cron_health, same shape as scripts/cron_common.py. The due
+    script can only report that a job was QUEUED; this reports whether it
+    actually worked, which is what the admin Cron health card needs."""
+    with staff_tx(conn) as cur:
+        cur.execute(
+            """INSERT INTO cron_health (job_name, last_attempt_at, last_success_at, last_error, last_detail, updated_at)
+               VALUES (%(job)s, now(), CASE WHEN %(ok)s THEN now() ELSE NULL END, %(error)s, %(detail)s, now())
+               ON CONFLICT (job_name) DO UPDATE SET
+                 last_attempt_at = now(),
+                 last_success_at = CASE WHEN %(ok)s THEN now() ELSE cron_health.last_success_at END,
+                 last_error = %(error)s, last_detail = %(detail)s, updated_at = now()""",
+            {"job": job_name, "ok": error is None, "error": error[:4000] if error else None, "detail": detail},
+        )
+
+
 def touch_heartbeat(conn: psycopg.Connection, job_id: int) -> None:
     """Refreshes one job's heartbeat_at — see HeartbeatThread below, which
     is what actually calls this during a real job; nothing else should

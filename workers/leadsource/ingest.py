@@ -10,8 +10,10 @@ org's own leadsource_leads when that org's settings actually ask for it
 — each source's own matches() decides that per-org gate now, instead of
 ingest.py special-casing Sunbiz's field names directly.
 
-The early-exit when the day's main FL file hasn't posted yet (weekend/
-holiday) is kept Sunbiz-specific on purpose — see sources.py's header.
+Every source is isolated: one that errors, or has nothing posted yet, never
+stops the others from being ingested and fanned out. Errors are collected
+and raised as IngestSourceErrors once all the work is done, so the job still
+retries and the failure is still visible.
 """
 from __future__ import annotations
 
@@ -88,41 +90,40 @@ def fan_out(conn, org_id: str, source: str, records: list[dict], key_field: str)
     return inserted
 
 
+class IngestSourceErrors(Exception):
+    """One or more sources failed; everything that did fetch is already saved."""
+
+    def __init__(self, errors: dict[str, str], result: dict) -> None:
+        self.errors = errors
+        self.result = result
+        super().__init__("; ".join(f"{k}: {v}" for k, v in errors.items()))
+
+
 def run_ingest(conn, raw_conn, target_date: date | None = None) -> dict:
     target_date = target_date or sunbiz.most_recent_workday(date.today())
     log.info("leadsource ingest start, target_date=%s", target_date)
 
-    # FL's main corporate file not having posted yet is this worker's one
-    # "nothing to do today" signal (weekend/holiday) — kept Sunbiz-specific,
-    # see sources.py's header. A missing/failed fetch from any OTHER
-    # source (a Socrata API timeout, say) only drops that one source for
-    # the day, below — it never blocks FL or any other state.
-    cor_records = SOURCES["fl_sunbiz_cor"].fetch(target_date)
-    if cor_records is None:
-        return {"status": "no_file", "target_date": str(target_date)}
+    fetched: dict[str, list[dict]] = {}
+    upserted: dict[str, int] = {}
+    no_file: list[str] = []
+    errors: dict[str, str] = {}
 
-    fetched: dict[str, list[dict]] = {"fl_sunbiz_cor": cor_records}
-    upserted: dict[str, int] = {
-        "fl_sunbiz_cor": upsert_raw(raw_conn, "fl_sunbiz_cor", cor_records, SOURCES["fl_sunbiz_cor"].key_field()),
-    }
-    fic_records = SOURCES["fl_sunbiz_fic"].fetch(target_date)
-    fetched["fl_sunbiz_fic"] = fic_records or []
-    upserted["fl_sunbiz_fic"] = (
-        upsert_raw(raw_conn, "fl_sunbiz_fic", fic_records, SOURCES["fl_sunbiz_fic"].key_field())
-        if fic_records else 0
-    )
-
-    # Every other registered source (currently the four Socrata states)
-    # queries by its own default window rather than one literal day — see
-    # sources.py's SocrataSource.fetch, a $where >= date range, not a
-    # single day's named file the way Sunbiz's SFTP model works.
     for key, source in SOURCES.items():
-        if key in fetched:
-            continue
-        since = target_date - timedelta(days=source.default_window_days)
-        records = source.fetch(since)
-        fetched[key] = records or []
-        upserted[key] = upsert_raw(raw_conn, key, fetched[key], source.key_field()) if fetched[key] else 0
+        # Sunbiz publishes one file per day, so it's asked for that literal
+        # day; the Socrata states query a window — see SocrataSource.fetch.
+        window = getattr(source, "default_window_days", 0)
+        try:
+            records = source.fetch(target_date - timedelta(days=window))
+            if records is None:
+                no_file.append(key)
+                records = []
+            upserted[key] = upsert_raw(raw_conn, key, records, source.key_field()) if records else 0
+            # Only after the upsert: leads must never point at raw rows that
+            # weren't saved.
+            fetched[key] = records
+        except Exception as e:
+            log.exception("source %s failed; continuing with the others", key)
+            errors[key] = f"{type(e).__name__}: {e}"
 
     per_org: dict[str, dict] = {}
     for row in get_enabled_org_states(conn):
@@ -138,9 +139,13 @@ def run_ingest(conn, raw_conn, target_date: date | None = None) -> dict:
             org_result[f"{key}_new_leads"] = inserted
         log.info("leadsource org=%s state=%s result=%s", row["org_name"], state, org_result)
 
-    return {
-        "status": "ok", "target_date": str(target_date),
+    result = {
+        "status": "partial" if errors else "ok", "target_date": str(target_date),
+        "no_file": no_file,
         "fetched": {k: len(v) for k, v in fetched.items()},
         "upserted": upserted,
         "orgs": per_org,
     }
+    if errors:
+        raise IngestSourceErrors(errors, result)
+    return result
